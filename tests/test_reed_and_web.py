@@ -6,6 +6,7 @@ import json
 import pytest
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
 from src.tmc2209_driver import calc_crc, SensorlessHomingHelper, TMC2209Manager
+from test_tmc2209 import TMC2209CLITester
 from web_dashboard import create_app, state
 import config
 
@@ -67,6 +68,9 @@ def test_tmc2209_crc_calculation():
 
 def test_tmc2209_homing_helper_dry_run():
     helper = SensorlessHomingHelper(pi=None, dry_run=True)
+    assert helper.use_uart is False
+    assert helper.manager.left_uart is None
+    assert helper.manager.right_uart is None
     res_x = helper.home_axis("X")
     assert res_x is True
     res_y = helper.home_axis("Y")
@@ -74,6 +78,55 @@ def test_tmc2209_homing_helper_dry_run():
 
     with pytest.raises(ValueError):
         helper.home_axis("Z")
+
+
+def test_tmc2209_manager_skips_uart_by_default():
+    class SpyPi:
+        def __init__(self):
+            self.modes = []
+            self.wave_calls = 0
+
+        def set_mode(self, pin, mode):
+            self.modes.append((pin, mode))
+
+        def wave_clear(self):
+            self.wave_calls += 1
+
+        def wave_add_serial(self, *args, **kwargs):
+            self.wave_calls += 1
+
+        def read(self, pin):
+            return 0
+
+    spy_pi = SpyPi()
+    mgr = TMC2209Manager(pi=spy_pi, dry_run=False)
+    assert mgr.use_uart is False
+    assert mgr.left_uart is None
+    assert mgr.right_uart is None
+    assert spy_pi.wave_calls == 0
+    touched_pins = {pin for pin, _ in spy_pi.modes}
+    assert config.MOTOR_LEFT.uart_pin not in touched_pins
+    assert config.MOTOR_RIGHT.uart_pin not in touched_pins
+
+
+def test_tmc2209_cli_tester_no_uart():
+    tester = TMC2209CLITester(dry_run=True)
+    assert tester.use_uart is False
+    assert tester.tmc_manager.left_uart is None
+    assert tester.tmc_manager.right_uart is None
+
+    # Тест переключения питания
+    assert tester.controller.motors_enabled is False
+    tester.toggle_power()
+    assert tester.controller.motors_enabled is True
+    tester.toggle_power()
+    assert tester.controller.motors_enabled is False
+
+    # Тест одиночного мотора (должен вернуть каретку в 0, 0)
+    tester.test_single_motor("left", distance_mm=20.0)
+    assert round(tester.controller.current_x, 2) == 0.0
+    assert round(tester.controller.current_y, 2) == 0.0
+    tester.controller.cleanup()
 
 
 # ==============================================================================

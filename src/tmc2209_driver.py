@@ -144,27 +144,34 @@ class TMC2209UART:
 class TMC2209Manager:
     """Менеджер двух приводов TMC2209 для CoreXY с поддержкой StallGuard Homing."""
 
-    def __init__(self, pi, dry_run: bool = False):
+    def __init__(self, pi, dry_run: bool = False, use_uart: bool = False):
         self.pi = pi
         self.dry_run = dry_run
+        self.use_uart = use_uart
+        self.left_uart: Optional[TMC2209UART] = None
+        self.right_uart: Optional[TMC2209UART] = None
 
-        self.left_uart = TMC2209UART(
-            pi=self.pi,
-            uart_pin=config.MOTOR_LEFT.uart_pin,
-            baudrate=config.MOTOR_LEFT.uart_baudrate,
-            slave_address=0,
-            dry_run=self.dry_run
-        )
-        self.right_uart = TMC2209UART(
-            pi=self.pi,
-            uart_pin=config.MOTOR_RIGHT.uart_pin,
-            baudrate=config.MOTOR_RIGHT.uart_baudrate,
-            slave_address=1,
-            dry_run=self.dry_run
-        )
+        if self.use_uart:
+            self.left_uart = TMC2209UART(
+                pi=self.pi,
+                uart_pin=config.MOTOR_LEFT.uart_pin,
+                baudrate=config.MOTOR_LEFT.uart_baudrate,
+                slave_address=0,
+                dry_run=self.dry_run
+            )
+            self.right_uart = TMC2209UART(
+                pi=self.pi,
+                uart_pin=config.MOTOR_RIGHT.uart_pin,
+                baudrate=config.MOTOR_RIGHT.uart_baudrate,
+                slave_address=1,
+                dry_run=self.dry_run
+            )
 
         self._setup_diag_pins()
-        self.configure_drivers()
+        if self.use_uart:
+            self.configure_drivers()
+        else:
+            print("[TMC2209] Работа в режиме STEP/DIR без UART (используются аппаратные VREF и MS1/MS2).")
 
     def _setup_diag_pins(self):
         """Настройка пинов DIAG на вход с чтением сигнала упора StallGuard4."""
@@ -176,7 +183,11 @@ class TMC2209Manager:
 
     def configure_drivers(self):
         """Начальная отправка настроек тока и StallGuard в оба драйвера."""
-        print("[TMC2209] Конфигурация параметров драйверов...")
+        if not self.use_uart or self.left_uart is None or self.right_uart is None:
+            print("[TMC2209] Конфигурация по UART отключена.")
+            return
+
+        print("[TMC2209] Конфигурация параметров драйверов по UART...")
         # Левый мотор
         self.left_uart.set_current(
             config.MOTOR_LEFT.current_ma,
@@ -212,12 +223,13 @@ class SensorlessHomingHelper:
     по сигналам StallGuard4 на пинах DIAG драйверов TMC2209.
     """
 
-    def __init__(self, pi, dry_run: bool = False):
+    def __init__(self, pi, dry_run: bool = False, use_uart: bool = False):
         self.pi = pi
         self.dry_run = dry_run
-        self.manager = TMC2209Manager(pi=self.pi, dry_run=self.dry_run)
+        self.use_uart = use_uart
+        self.manager = TMC2209Manager(pi=self.pi, dry_run=self.dry_run, use_uart=self.use_uart)
 
-    def home_axis(self, axis: str, max_travel_mm: float = 450.0, speed_mm_s: float = 25.0) -> bool:
+    def home_axis(self, axis: str, max_travel_mm: float = 450.0, speed_mm_s: float = 25.0, wave_controller=None) -> bool:
         """
         Поиск нуля для выбранной оси ('X' или 'Y').
         Движение в сторону упора до обнаружения сигнала DIAG.
@@ -253,8 +265,12 @@ class SensorlessHomingHelper:
                 time.sleep(0.05)
                 return True
 
-            # Микрошаг в сторону уменьшения координаты (-step_mm)
-            time.sleep(step_mm / speed_mm_s)
+            if wave_controller is not None:
+                dx = -step_mm if axis == "X" else 0.0
+                dy = -step_mm if axis == "Y" else 0.0
+                wave_controller.move_cartesian(dx, dy, speed_mm_s)
+            else:
+                time.sleep(step_mm / speed_mm_s)
 
         print(f"[SensorlessHoming] Превышен предел перемещения {max_travel_mm} мм без упора!")
         return False

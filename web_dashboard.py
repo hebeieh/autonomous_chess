@@ -391,11 +391,11 @@ def create_app(mock_mcp: bool = False, dry_run: bool = False):
     # Инициализация контроллера CoreXY
     state.wave_controller = create_wave_controller(dry_run=dry_run)
 
-    # Инициализация помощника StallGuard Homing
+    # Инициализация помощника StallGuard Homing (без UART)
     if hasattr(state.wave_controller, "pi") and state.wave_controller.pi is not None:
-        state.homing_helper = SensorlessHomingHelper(state.wave_controller.pi, dry_run=dry_run)
+        state.homing_helper = SensorlessHomingHelper(state.wave_controller.pi, dry_run=dry_run, use_uart=False)
     else:
-        state.homing_helper = SensorlessHomingHelper(None, dry_run=True)
+        state.homing_helper = SensorlessHomingHelper(None, dry_run=True, use_uart=False)
 
     # Запуск фонового потока опроса матрицы
     scanner_thread = threading.Thread(target=background_matrix_scanner, daemon=True)
