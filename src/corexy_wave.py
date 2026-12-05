@@ -41,6 +41,7 @@ class BaseWaveController:
         self.current_x = 0.0
         self.current_y = 0.0
         self.magnet_active = False
+        self.motors_enabled = False
 
     def enable_motors(self):
         raise NotImplementedError
@@ -66,10 +67,12 @@ class MockWaveController(BaseWaveController):
         print("[MOCK-WAVE] Инициализирован эмулятор аппаратных волн CoreXY")
 
     def enable_motors(self):
-        print("[MOCK-WAVE] Драйверы DRV8825 ВКЛЮЧЕНЫ (обмотки под током)")
+        self.motors_enabled = True
+        print("[MOCK-WAVE] Драйверы моторов ВКЛЮЧЕНЫ (обмотки под током)")
 
     def disable_motors(self):
-        print("[MOCK-WAVE] Драйверы DRV8825 ОТКЛЮЧЕНЫ (обмотки обесточены)")
+        self.motors_enabled = False
+        print("[MOCK-WAVE] Драйверы моторов ОТКЛЮЧЕНЫ (обмотки обесточены)")
 
     def set_electromagnet(self, state: bool):
         self.magnet_active = state
@@ -137,15 +140,18 @@ class PigpioWaveController(BaseWaveController):
         self.disable_motors()
 
     def enable_motors(self):
-        active = config.DRV8825_ENABLE_ACTIVE_STATE
+        active = getattr(config, "TMC2209_ENABLE_ACTIVE_STATE", config.DRV8825_ENABLE_ACTIVE_STATE)
         self.pi.write(config.MOTOR_LEFT.enable_pin, active)
         self.pi.write(config.MOTOR_RIGHT.enable_pin, active)
+        self.motors_enabled = True
         time.sleep(0.02)
 
     def disable_motors(self):
-        disabled = 1 if config.DRV8825_ENABLE_ACTIVE_STATE == 0 else 0
+        active = getattr(config, "TMC2209_ENABLE_ACTIVE_STATE", config.DRV8825_ENABLE_ACTIVE_STATE)
+        disabled = 1 if active == 0 else 0
         self.pi.write(config.MOTOR_LEFT.enable_pin, disabled)
         self.pi.write(config.MOTOR_RIGHT.enable_pin, disabled)
+        self.motors_enabled = False
 
     def set_electromagnet(self, state: bool):
         self.magnet_active = state
@@ -250,11 +256,15 @@ class PigpioWaveController(BaseWaveController):
         self.current_y += dy_mm
 
     def cleanup(self):
-        self.set_electromagnet(False)
-        self.disable_motors()
-        if self.pi:
+        if not self.pi:
+            return
+        try:
+            self.set_electromagnet(False)
+            self.disable_motors()
             self.pi.wave_clear()
             self.pi.stop()
+        finally:
+            self.pi = None
 
 
 def create_wave_controller(dry_run: bool = False) -> BaseWaveController:
