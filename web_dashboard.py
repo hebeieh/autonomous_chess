@@ -21,6 +21,7 @@ from flask import Flask, Response, jsonify, render_template, request
 
 import config
 from src.corexy_wave import BaseWaveController, MockWaveController, create_wave_controller
+from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
 from src.tmc2209_driver import TMC2209UART, SensorlessHomingHelper
 
@@ -37,6 +38,7 @@ class DashboardState:
         self.matrix: Optional[MCP23017ReedMatrix] = None
         self.wave_controller: Optional[BaseWaveController] = None
         self.homing_helper: Optional[SensorlessHomingHelper] = None
+        self.limit_switches: Optional[LimitSwitchController] = None
         
         self.mock_mcp: bool = False
         self.dry_run: bool = False
@@ -44,6 +46,7 @@ class DashboardState:
         self.lock = threading.Lock()
         self.active_squares: List[str] = []
         self.active_set: Set[str] = set()
+        self.limit_states: Dict[str, bool] = {"x": False, "y": False}
         self.last_update_ts: float = time.time()
         self.scan_hz: float = 0.0
         self.motors_enabled: bool = False
@@ -71,12 +74,14 @@ def background_matrix_scanner(poll_interval: float = 0.05):
         try:
             if state.matrix:
                 raw_active = state.matrix.get_active_squares()
+                raw_limits = state.limit_switches.get_states() if state.limit_switches else {"x": False, "y": False}
                 with state.lock:
                     new_set = set(raw_active)
                     if new_set != state.active_set:
                         state.active_set = new_set
                         state.active_squares = sorted(list(new_set))
                         state.last_update_ts = time.time()
+                    state.limit_states = raw_limits
                     
                     count_cycles += 1
                     elapsed = time.time() - start_time
@@ -118,6 +123,7 @@ def api_status():
             "dry_run": state.dry_run,
             "motors_enabled": state.motors_enabled,
             "magnet_active": state.magnet_active,
+            "limit_switches": dict(state.limit_states),
             "position": {
                 "x_mm": round(state.x_mm, 2),
                 "y_mm": round(state.y_mm, 2)
@@ -134,6 +140,7 @@ def api_stream():
         last_sent_y = None
         last_sent_magnet = None
         last_sent_power = None
+        last_sent_limits = None
         last_heartbeat = time.time()
         
         while state.running:
@@ -144,6 +151,7 @@ def api_stream():
                 cur_y = round(state.y_mm, 2)
                 cur_magnet = state.magnet_active
                 cur_power = state.motors_enabled
+                cur_limits = dict(state.limit_states)
                 scan_hz = round(state.scan_hz, 1)
 
             changed = (
@@ -152,6 +160,7 @@ def api_stream():
                 cur_y != last_sent_y or
                 cur_magnet != last_sent_magnet or
                 cur_power != last_sent_power or
+                cur_limits != last_sent_limits or
                 (now - last_heartbeat > 0.5)
             )
 
@@ -162,6 +171,7 @@ def api_stream():
                     "scan_hz": scan_hz,
                     "motors_enabled": cur_power,
                     "magnet_active": cur_magnet,
+                    "limit_switches": cur_limits,
                     "position": {"x": cur_x, "y": cur_y},
                     "timestamp": now
                 }
@@ -171,6 +181,7 @@ def api_stream():
                 last_sent_y = cur_y
                 last_sent_magnet = cur_magnet
                 last_sent_power = cur_power
+                last_sent_limits = cur_limits
                 last_heartbeat = now
 
             time.sleep(0.04)  # ~25 Гц частота обновления для плавного отклика UI
@@ -226,23 +237,32 @@ def api_jog():
 
 @app.route("/api/motor/homing", methods=["POST"])
 def api_homing():
-    """Запуск поиска нуля (StallGuard Homing или сброс в эмуляторе)."""
+    """Запуск поиска нуля по механическим концевикам X/Y (или сброс в эмуляторе)."""
     with state.lock:
         try:
-            if state.homing_helper and not state.dry_run:
-                # Аппаратный StallGuard Homing
-                res_x = state.homing_helper.home_axis("X")
-                res_y = state.homing_helper.home_axis("Y")
+            if state.limit_switches and state.wave_controller and not state.dry_run:
+                if not state.motors_enabled:
+                    state.wave_controller.enable_motors()
+                    state.motors_enabled = True
+                ok = state.limit_switches.home_all(state.wave_controller)
+                if not ok:
+                    return jsonify({
+                        "status": "error",
+                        "message": "Концевик не сработал при поиске нуля!"
+                    }), 500
                 state.x_mm = 0.0
                 state.y_mm = 0.0
                 return jsonify({
                     "status": "ok",
-                    "message": f"StallGuard Homing завершен: X={res_x}, Y={res_y}",
+                    "message": "Homing по концевикам X/Y успешно завершен: X=0.0, Y=0.0",
                     "position": {"x": 0.0, "y": 0.0}
                 })
             else:
                 # Эмуляция Homing
-                time.sleep(0.3)
+                if state.limit_switches and state.wave_controller:
+                    state.limit_switches.home_all(state.wave_controller)
+                else:
+                    time.sleep(0.3)
                 state.x_mm = 0.0
                 state.y_mm = 0.0
                 return jsonify({
@@ -391,11 +411,14 @@ def create_app(mock_mcp: bool = False, dry_run: bool = False):
     # Инициализация контроллера CoreXY
     state.wave_controller = create_wave_controller(dry_run=dry_run)
 
-    # Инициализация помощника StallGuard Homing (без UART)
-    if hasattr(state.wave_controller, "pi") and state.wave_controller.pi is not None:
-        state.homing_helper = SensorlessHomingHelper(state.wave_controller.pi, dry_run=dry_run, use_uart=False)
+    # Инициализация помощника StallGuard Homing (без UART) и механических концевиков
+    pi_handle = getattr(state.wave_controller, "pi", None)
+    if pi_handle is not None:
+        state.homing_helper = SensorlessHomingHelper(pi_handle, dry_run=dry_run, use_uart=False)
+        state.limit_switches = LimitSwitchController(pi=pi_handle, dry_run=dry_run)
     else:
         state.homing_helper = SensorlessHomingHelper(None, dry_run=True, use_uart=False)
+        state.limit_switches = LimitSwitchController(pi=None, dry_run=True)
 
     # Запуск фонового потока опроса матрицы
     scanner_thread = threading.Thread(target=background_matrix_scanner, daemon=True)
