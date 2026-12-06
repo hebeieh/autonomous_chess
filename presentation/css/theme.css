@@ -1,0 +1,657 @@
+/* ==========================================================================
+   Autonomous Chess Board — MIPT FAB Dark Engineering Reveal.js Theme
+   Harmonized with static/style.css | Offline Cyrillic-Safe System Fonts
+   ========================================================================== */
+
+:root {
+  /* Repo Dark Engineering Palette (matches static/style.css) */
+  --bg-main: #0c1017;
+  --bg-elevated: #111620;
+  --bg-card: #151b26;
+  --bg-card-hover: #1c2433;
+  --bg-card-border: #232c3d;
+  --border-strong: #313d52;
+
+  --text-primary: #f0f4fc;
+  --text-secondary: #8b99ad;
+  --text-muted: #687890;
+
+  --cell-light: #2c3647;
+  --cell-dark: #19212d;
+
+  --accent-emerald: #00f5a0;
+  --accent-cyan: #00e5ff;
+  --accent-orange: #ff9100;
+  --accent-red: #ff3366;
+  --accent-purple: #b388ff;
+
+  /* Reveal.js 6.0.2 Variable Overrides */
+  --r-background: radial-gradient(circle at 18% 12%, #131c2b 0%, #0c1017 65%);
+  --r-background-color: #0c1017;
+  --r-main-font: 'DejaVu Sans', 'Liberation Sans', system-ui, -apple-system, sans-serif;
+  --r-main-font-size: 22px;
+  --r-main-color: #f0f4fc;
+  --r-block-margin: 12px;
+
+  --r-heading-font: 'DejaVu Sans', 'Liberation Sans', system-ui, -apple-system, sans-serif;
+  --r-heading-color: #f0f4fc;
+  --r-heading-line-height: 1.18;
+  --r-heading-letter-spacing: -0.015em;
+  --r-heading-text-transform: none;
+  --r-heading-text-shadow: none;
+  --r-heading-font-weight: 700;
+  --r-heading1-size: 2.25em;
+  --r-heading2-size: 1.45em;
+  --r-heading3-size: 1.02em;
+  --r-heading4-size: 0.9em;
+
+  --r-code-font: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  --r-link-color: #00e5ff;
+  --r-link-color-dark: #00b8d4;
+  --r-link-color-hover: #00f5a0;
+  --r-selection-background-color: rgba(0, 229, 255, 0.25);
+  --r-selection-color: #f0f4fc;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}
+
+/* Base Viewport & Typography Overrides */
+.reveal-viewport {
+  background: var(--r-background);
+  background-color: var(--bg-main);
+}
+
+.reveal {
+  font-family: var(--r-main-font);
+  font-size: var(--r-main-font-size);
+  color: var(--text-primary);
+}
+
+.reveal .slides {
+  text-align: left;
+}
+
+.reveal .slides section {
+  box-sizing: border-box;
+  height: 720px;
+  padding: 0;
+  line-height: 1.36;
+}
+
+/* Fixed 1280x720 Safe Slide Frame (prevents vertical/horizontal overflow) */
+.slide-frame {
+  box-sizing: border-box;
+  width: 1280px;
+  height: 720px;
+  padding: 22px 40px 44px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.slide-frame--hero {
+  justify-content: center;
+  padding: 32px 48px 50px 48px;
+  gap: 16px;
+}
+
+/* ==========================================================================
+   Slide Header & Persistent Footer / MIPT FAB Badge
+   ========================================================================== */
+.slide-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--bg-card-border);
+  flex-shrink: 0;
+  gap: 16px;
+}
+
+.slide-header-title h2 {
+  margin: 0;
+  font-size: 1.42em;
+  color: var(--text-primary);
+  text-transform: none;
+}
+
+.slide-subtitle {
+  margin: 4px 0 0 0;
+  font-size: 0.74em;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.slide-kicker {
+  font-family: var(--r-code-font);
+  font-size: 0.65em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-cyan);
+  margin-bottom: 3px;
+  display: block;
+}
+
+.slide-badge {
+  font-family: var(--r-code-font);
+  font-size: 0.66em;
+  color: var(--accent-emerald);
+  background: rgba(0, 245, 160, 0.09);
+  border: 1px solid rgba(0, 245, 160, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.slide-badge--cyan {
+  color: var(--accent-cyan);
+  background: rgba(0, 229, 255, 0.09);
+  border-color: rgba(0, 229, 255, 0.35);
+}
+
+.slide-badge--orange {
+  color: var(--accent-orange);
+  background: rgba(255, 145, 0, 0.1);
+  border-color: rgba(255, 145, 0, 0.4);
+}
+
+.slide-badge--purple {
+  color: var(--accent-purple);
+  background: rgba(179, 136, 255, 0.1);
+  border-color: rgba(179, 136, 255, 0.4);
+}
+
+/* Global Persistent Footer Badge (placed inside .reveal outside .slides) */
+.deck-footer-badge {
+  position: absolute;
+  left: 20px;
+  bottom: 12px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: rgba(21, 27, 38, 0.88);
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--r-code-font);
+  font-size: 12px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.deck-footer-badge .fab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-emerald);
+  box-shadow: 0 0 8px var(--accent-emerald);
+}
+
+.deck-footer-badge strong {
+  color: var(--accent-cyan);
+  font-weight: 700;
+}
+
+/* Reveal.js Slide Number & Progress Bar Styling (avoids .controls overlap) */
+.reveal .slide-number {
+  right: 112px !important;
+  bottom: 12px !important;
+  padding: 5px 10px !important;
+  background: rgba(21, 27, 38, 0.9) !important;
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--r-code-font) !important;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+}
+
+.reveal .progress {
+  height: 3px;
+  background: rgba(35, 44, 61, 0.5);
+  color: var(--accent-emerald);
+}
+
+.reveal .controls {
+  color: var(--accent-cyan);
+}
+
+/* ==========================================================================
+   Layout Grids & Cards
+   ========================================================================== */
+.slide-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.grid-2col {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: stretch;
+}
+
+.grid-2col--52-48 {
+  grid-template-columns: 52fr 48fr;
+}
+
+.grid-2col--44-56 {
+  grid-template-columns: 44fr 56fr;
+}
+
+.grid-2col--46-54 {
+  grid-template-columns: 46fr 54fr;
+}
+
+.grid-2col--58-42 {
+  grid-template-columns: 58fr 42fr;
+}
+
+.grid-3col {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.grid-2x2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* SVG-focused 2-column split (670px diagram + remaining cards) */
+.grid-svg-left {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 670px 1fr;
+  gap: 18px;
+  align-items: stretch;
+}
+
+.grid-svg-left--650 {
+  grid-template-columns: 650px 1fr;
+}
+
+.col-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-height: 0;
+}
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-md);
+  padding: 12px 15px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+.card--compact {
+  padding: 10px 13px;
+}
+
+.card--accent-cyan { border-left: 3px solid var(--accent-cyan); }
+.card--accent-emerald { border-left: 3px solid var(--accent-emerald); }
+.card--accent-orange { border-left: 3px solid var(--accent-orange); }
+.card--accent-red { border-left: 3px solid var(--accent-red); }
+.card--accent-purple { border-left: 3px solid var(--accent-purple); }
+
+.card h3 {
+  margin: 0 0 6px 0;
+  font-size: 0.88em;
+  color: var(--accent-cyan);
+  text-transform: none;
+}
+
+.card--accent-emerald h3 { color: var(--accent-emerald); }
+.card--accent-orange h3 { color: var(--accent-orange); }
+.card--accent-red h3 { color: var(--accent-red); }
+.card--accent-purple h3 { color: var(--accent-purple); }
+
+.card p {
+  margin: 0 0 6px 0;
+  font-size: 0.76em;
+  color: var(--text-primary);
+  line-height: 1.38;
+}
+
+.card p:last-child { margin-bottom: 0; }
+
+.reveal .card ul,
+.reveal .card ol {
+  display: block;
+  margin: 0;
+  padding-left: 1.15em;
+  font-size: 0.74em;
+  line-height: 1.38;
+  color: var(--text-primary);
+}
+
+.reveal .card li {
+  margin-bottom: 4px;
+}
+
+.reveal .card li:last-child { margin-bottom: 0; }
+
+.summary-banner {
+  flex-shrink: 0;
+  background: linear-gradient(90deg, rgba(0, 245, 160, 0.1) 0%, rgba(0, 229, 255, 0.1) 100%);
+  border: 1px solid rgba(0, 245, 160, 0.35);
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  font-size: 0.76em;
+  color: var(--text-primary);
+  text-align: center;
+}
+
+.summary-banner strong {
+  color: var(--accent-emerald);
+}
+
+/* ==========================================================================
+   KPI Stat Strip
+   ========================================================================== */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.kpi-strip--2x2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.kpi-strip--3 { grid-template-columns: repeat(3, 1fr); }
+.kpi-strip--5 { grid-template-columns: repeat(5, 1fr); }
+
+.kpi-card {
+  background: var(--bg-card);
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kpi-label {
+  font-family: var(--r-code-font);
+  font-size: 0.6em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.kpi-value {
+  font-family: var(--r-code-font);
+  font-size: 1.04em;
+  font-weight: 700;
+  color: var(--accent-emerald);
+}
+
+.kpi-value--cyan { color: var(--accent-cyan); }
+.kpi-value--orange { color: var(--accent-orange); }
+.kpi-value--purple { color: var(--accent-purple); }
+
+.kpi-sub {
+  font-size: 0.62em;
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   Inline SVG Diagram Container
+   ========================================================================== */
+.svg-panel {
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.svg-panel svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 465px;
+  font-family: var(--r-main-font);
+}
+
+.svg-panel--wide svg {
+  max-height: 430px;
+}
+
+.svg-caption {
+  margin-top: 5px;
+  font-size: 0.64em;
+  color: var(--text-secondary);
+  font-family: var(--r-code-font);
+  text-align: center;
+}
+
+/* ==========================================================================
+   Compact Code Blocks & Inline Code
+   ========================================================================== */
+.reveal code.inline-code {
+  font-family: var(--r-code-font);
+  font-size: 0.86em;
+  color: var(--accent-cyan);
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.reveal pre.code-compact {
+  width: 100%;
+  margin: 0;
+  box-shadow: none;
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-main);
+  font-size: 0.6em;
+  line-height: 1.32;
+}
+
+.reveal pre.code-compact code {
+  padding: 8px 11px;
+  max-height: 170px;
+  overflow: hidden;
+}
+
+/* ==========================================================================
+   Engineering Comparison Tables
+   ========================================================================== */
+.reveal table.eng-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72em;
+  background: var(--bg-card);
+  border: 1px solid var(--bg-card-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.reveal table.eng-table th {
+  background: var(--bg-card-hover);
+  color: var(--accent-cyan);
+  font-weight: 700;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.reveal table.eng-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--bg-card-border);
+  color: var(--text-primary);
+  vertical-align: top;
+}
+
+.reveal table.eng-table tr:last-child td {
+  border-bottom: none;
+}
+
+/* ==========================================================================
+   Media Placeholder Card (R3: Photo / CAD Render / Screenshot / Video Slot)
+   Never overflows 720px slide height
+   ========================================================================== */
+.media-placeholder {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 290px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 13px 15px;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(21, 27, 38, 0.92),
+    rgba(21, 27, 38, 0.92) 12px,
+    rgba(17, 22, 32, 0.92) 12px,
+    rgba(17, 22, 32, 0.92) 24px
+  );
+  border: 2px dashed var(--accent-cyan);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+}
+
+.media-placeholder--video { border-color: var(--accent-emerald); }
+.media-placeholder--cad { border-color: var(--accent-purple); }
+.media-placeholder--debug { border-color: var(--accent-orange); }
+
+.media-placeholder--tall { max-height: 520px; }
+.media-placeholder--half { max-height: 270px; }
+.media-placeholder--compact {
+  min-height: 0;
+  padding: 9px 12px;
+  gap: 4px;
+  justify-content: flex-start;
+}
+
+.media-placeholder-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+}
+
+.media-badge {
+  font-family: var(--r-code-font);
+  font-size: 0.6em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(0, 229, 255, 0.14);
+  border: 1px solid var(--accent-cyan);
+  color: var(--accent-cyan);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.media-placeholder--video .media-badge {
+  background: rgba(0, 245, 160, 0.14);
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+}
+
+.media-placeholder--cad .media-badge {
+  background: rgba(179, 136, 255, 0.14);
+  border-color: var(--accent-purple);
+  color: var(--accent-purple);
+}
+
+.media-placeholder--debug .media-badge {
+  background: rgba(255, 145, 0, 0.14);
+  border-color: var(--accent-orange);
+  color: var(--accent-orange);
+}
+
+.media-title {
+  font-weight: 700;
+  font-size: 0.79em;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.media-desc {
+  margin: 0;
+  font-size: 0.7em;
+  line-height: 1.38;
+  color: var(--text-secondary);
+}
+
+.media-meta {
+  font-family: var(--r-code-font);
+  font-size: 0.6em;
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Hero Slide (Slide 1) Accents
+   ========================================================================== */
+.hero-eyebrow {
+  font-family: var(--r-code-font);
+  font-size: 0.74em;
+  color: var(--accent-emerald);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hero-title {
+  font-size: 2.15em !important;
+  line-height: 1.12 !important;
+  margin: 0 !important;
+  color: var(--text-primary);
+}
+
+.hero-subtitle {
+  font-size: 0.9em;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.35;
+}
+
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.tech-pill {
+  font-family: var(--r-code-font);
+  font-size: 0.64em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  color: var(--accent-cyan);
+}
+
+.tech-pill--emerald {
+  color: var(--accent-emerald);
+  border-color: rgba(0, 245, 160, 0.4);
+}
