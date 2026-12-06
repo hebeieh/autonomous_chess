@@ -4,8 +4,11 @@
 
 import json
 import pytest
+from src.corexy_wave import MockWaveController
+from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
 from src.tmc2209_driver import calc_crc, SensorlessHomingHelper, TMC2209Manager
+from test_motors import CoreXYController
 from test_tmc2209 import TMC2209CLITester
 from web_dashboard import create_app, state
 import config
@@ -157,6 +160,8 @@ def test_web_status_endpoint(client):
     assert data["status"] == "ok"
     assert "active_squares" in data
     assert "position" in data
+    assert "limit_switches" in data
+    assert data["limit_switches"] == {"x": False, "y": False}
     assert data["mock_mcp"] is True
     assert data["dry_run"] is True
 
@@ -235,3 +240,78 @@ def test_web_homing_endpoint(client):
     assert data["status"] == "ok"
     assert data["position"]["x"] == 0.0
     assert data["position"]["y"] == 0.0
+
+
+# ==============================================================================
+# 4. Тесты механических концевых выключателей V-156-1C25 (X и Y)
+# ==============================================================================
+def test_limit_switches_pullup_and_reading():
+    class SpyPi:
+        def __init__(self):
+            self.connected = True
+            self.modes = {}
+            self.puds = {}
+            self.glitch = {}
+            self.levels = {
+                config.LIMIT_SWITCH_X_PIN: 1,
+                config.LIMIT_SWITCH_Y_PIN: 1,
+            }
+
+        def set_mode(self, pin, mode):
+            self.modes[pin] = mode
+
+        def set_pull_up_down(self, pin, pud):
+            self.puds[pin] = pud
+
+        def set_glitch_filter(self, pin, steady):
+            self.glitch[pin] = steady
+
+        def read(self, pin):
+            return self.levels[pin]
+
+    pi = SpyPi()
+    switches = LimitSwitchController(pi=pi, dry_run=False)
+    assert pi.glitch[config.LIMIT_SWITCH_X_PIN] == 5000
+    assert pi.glitch[config.LIMIT_SWITCH_Y_PIN] == 5000
+    assert switches.get_states() == {"x": False, "y": False}
+
+    # Замыкание NO-контакта X на GND (LOW = 0)
+    pi.levels[config.LIMIT_SWITCH_X_PIN] = 0
+    assert switches.is_x_triggered() is True
+    assert switches.is_y_triggered() is False
+
+    # Замыкание Y
+    pi.levels[config.LIMIT_SWITCH_Y_PIN] = 0
+    assert switches.get_states() == {"x": True, "y": True}
+
+
+def test_limit_switches_homing_and_backoff():
+    ctrl = MockWaveController()
+    ctrl.current_x = 120.0
+    ctrl.current_y = 85.0
+
+    switches = LimitSwitchController(dry_run=True)
+    ok = switches.home_all(ctrl, speed_mm_s=20.0, backoff_mm=5.0)
+    assert ok is True
+    assert ctrl.current_x == 0.0
+    assert ctrl.current_y == 0.0
+
+    # Проверка таймаута при отключенной авто-имитации касания
+    ok_fail = switches.home_axis("x", ctrl, max_travel_mm=3.0, mock_hit_distance_mm=None)
+    assert ok_fail is False
+
+
+def test_corexy_controller_has_limit_switches():
+    ctrl = CoreXYController(dry_run=True, soft_limits=True)
+    try:
+        assert hasattr(ctrl, "limit_switches")
+        ctrl.pos_x = 40.0
+        ctrl.pos_y = 30.0
+        ok = ctrl.limit_switches.home_all(ctrl)
+        assert ok is True
+        assert ctrl.pos_x == 0.0
+        assert ctrl.pos_y == 0.0
+        assert ctrl.soft_limits is True
+    finally:
+        ctrl.cleanup()
+

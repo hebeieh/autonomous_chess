@@ -31,6 +31,7 @@ except ImportError:
     PI_INPUT = 0
 
 import config
+from src.limit_switches import LimitSwitchController
 
 
 class MockPigpio:
@@ -71,6 +72,7 @@ class CoreXYController:
 
         self._init_gpio()
         self._setup_pins()
+        self.limit_switches = LimitSwitchController(pi=self.pi, dry_run=self.dry_run)
 
     def _init_gpio(self):
         if not self.dry_run:
@@ -337,7 +339,9 @@ def run_interactive(args):
     print("Дополнительные команды:")
     print(" [ ПРОБЕЛ / M ] - Включить / выключить электромагнит (IRLZ44N)")
     print(" [ P ]          - Включить / отключить питание моторов (Enable)")
-    print(" [ H ]          - Вернуться в исходную точку (0, 0)")
+    print(" [ H ]          - Вернуться в исходную точку (0, 0) по координатам")
+    print(" [ F ]          - Автопоиск нуля по концевикам X/Y (V-156-1C25)")
+    print(" [ L ]          - Показать состояние концевых выключателей X и Y")
     print(" [ ESC / Ctrl+C]- Завершить работу и выйти")
     print("=" * 70)
     print("ВАЖНО: Перед стартом вручную установите каретку в левый верхний угол (0,0)!\n")
@@ -412,6 +416,21 @@ def run_interactive(args):
                     controller.move_cartesian(dx_mm=dx, dy_mm=dy, speed_mm_s=args.speed)
                 else:
                     print("Каретка уже находится в нулевой точке.")
+
+            # Автопоиск нуля по концевикам V-156-1C25
+            elif key == 'f':
+                print("\n[ПОИСК НУЛЯ ПО КОНЦЕВИКАМ X/Y]")
+                controller.limit_switches.home_all(controller)
+
+            # Проверка состояния концевиков
+            elif key == 'l':
+                st = controller.limit_switches.get_states()
+                print(
+                    f"\n[КОНЦЕВИКИ] X (GPIO {config.LIMIT_SWITCH_X_PIN}): "
+                    f"{'НАЖАТ' if st['x'] else 'ОТПУЩЕН'} | "
+                    f"Y (GPIO {config.LIMIT_SWITCH_Y_PIN}): "
+                    f"{'НАЖАТ' if st['y'] else 'ОТПУЩЕН'}"
+                )
 
             else:
                 # Игнорировать непредусмотренные символы
@@ -551,10 +570,22 @@ if __name__ == '__main__':
         action='store_true',
         help='(Для режима --auto) Пропустить проверку электромагнита'
     )
+    parser.add_argument(
+        '--home',
+        action='store_true',
+        help='Выполнить поиск нуля (Homing) по концевым выключателям X и Y и выйти'
+    )
 
     args = parser.parse_args()
 
-    if args.auto:
+    if args.home:
+        ctrl = CoreXYController(dry_run=args.dry_run, soft_limits=not args.no_soft_limits)
+        try:
+            ctrl.enable_motors()
+            ctrl.limit_switches.home_all(ctrl)
+        finally:
+            ctrl.cleanup()
+    elif args.auto:
         run_test(args)
     else:
         run_interactive(args)

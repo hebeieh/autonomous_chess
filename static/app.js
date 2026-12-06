@@ -19,6 +19,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const posYEl = document.getElementById("pos-y");
     const statusMagnetEl = document.getElementById("status-magnet");
     const statusMotorsEl = document.getElementById("status-motors");
+    const statusLimitXEl = document.getElementById("status-limit-x");
+    const statusLimitYEl = document.getElementById("status-limit-y");
     const alertBox = document.getElementById("action-alert");
     const alertText = document.getElementById("alert-text");
 
@@ -149,6 +151,19 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             if (btnTogglePower) {
                 btnTogglePower.classList.toggle("active-power", data.motors_enabled);
+            }
+        }
+
+        if (data.limit_switches) {
+            if (statusLimitXEl) {
+                const hitX = Boolean(data.limit_switches.x);
+                statusLimitXEl.textContent = hitX ? "НАЖАТ" : "ОТПУЩЕН";
+                statusLimitXEl.className = hitX ? "item-val alert-state" : "item-val active-state";
+            }
+            if (statusLimitYEl) {
+                const hitY = Boolean(data.limit_switches.y);
+                statusLimitYEl.textContent = hitY ? "НАЖАТ" : "ОТПУЩЕН";
+                statusLimitYEl.className = hitY ? "item-val alert-state" : "item-val active-state";
             }
         }
     }
