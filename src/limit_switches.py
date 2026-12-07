@@ -174,6 +174,9 @@ class LimitSwitchController:
                 print(f"[Homing] Концевик {axis_norm.upper()} уже нажат, отъезд на +{backoff_mm:.1f} мм...")
                 move_delta(backoff_mm)
                 time.sleep(0.05)
+                if not self.dry_run and self.is_triggered(axis_norm):
+                    print(f"[Homing] ОШИБКА: концевик {axis_norm.upper()} не отпустился после отъезда!")
+                    return False
 
             traveled = 0.0
             hit = False
@@ -181,8 +184,9 @@ class LimitSwitchController:
                 if self.is_triggered(axis_norm):
                     hit = True
                     break
-                move_delta(-step_mm)
-                traveled += step_mm
+                distance = min(step_mm, max_travel_mm - traveled)
+                move_delta(-distance)
+                traveled += distance
 
                 # В режиме эмуляции имитируем касание концевика (если не отключено для теста)
                 if self.dry_run and mock_hit_distance_mm is not None and traveled >= mock_hit_distance_mm:
@@ -193,8 +197,12 @@ class LimitSwitchController:
                 print(f"[Homing] ОШИБКА: концевик {axis_norm.upper()} не сработал за {max_travel_mm:.1f} мм!")
                 return False
 
-            print(f"[Homing] Концевик {axis_norm.upper()} сработал! Отъезд на +{backoff_mm:.1f} мм...")
+            print(f"[Homing] Концевик {axis_norm.upper()} сработал после хода {traveled:.1f} мм. "
+                  f"Отъезд на +{backoff_mm:.1f} мм...")
             move_delta(backoff_mm)
+            if not self.dry_run and self.is_triggered(axis_norm):
+                print(f"[Homing] ОШИБКА: концевик {axis_norm.upper()} не отпустился после отъезда!")
+                return False
             self._set_controller_axis_zero(controller, axis_norm)
             print(f"[Homing] Ось {axis_norm.upper()} обнулена (0.0 мм).")
             return True
@@ -206,9 +214,9 @@ class LimitSwitchController:
 
     def home_all(self, controller, speed_mm_s: Optional[float] = None, backoff_mm: Optional[float] = None) -> bool:
         """Последовательный поиск нуля по осям X и Y."""
-        ok_x = self.home_axis("x", controller, speed_mm_s=speed_mm_s, backoff_mm=backoff_mm)
-        ok_y = self.home_axis("y", controller, speed_mm_s=speed_mm_s, backoff_mm=backoff_mm)
-        return ok_x and ok_y
+        if not self.home_axis("x", controller, speed_mm_s=speed_mm_s, backoff_mm=backoff_mm):
+            return False
+        return self.home_axis("y", controller, speed_mm_s=speed_mm_s, backoff_mm=backoff_mm)
 
     def cleanup(self):
         """Освобождение собственного экземпляра pigpio (если создавался внутри класса)."""

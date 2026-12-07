@@ -31,6 +31,7 @@ except ImportError:
     PI_INPUT = 0
 
 import config
+from src.corexy_wave import cartesian_to_motor_steps
 from src.limit_switches import LimitSwitchController
 
 
@@ -189,11 +190,7 @@ class CoreXYController:
         print(f"  Выполнено за {t_elapsed:.2f} сек")
 
     def move_cartesian(self, dx_mm: float, dy_mm: float, speed_mm_s: float):
-        """
-        Перемещение каретки в декартовых координатах (X, Y) по формулам CoreXY:
-        Delta_A (мотор L) = Delta_X + Delta_Y
-        Delta_B (мотор R) = Delta_X - Delta_Y
-        """
+        """Перемещение каретки в координатах доски (+X вправо, +Y вниз)."""
         # Проверка программных концевиков (Soft Limits)
         if self.soft_limits:
             new_x = self.pos_x + dx_mm
@@ -206,11 +203,7 @@ class CoreXYController:
                 return False
 
         # Кинематика CoreXY
-        da_mm = dx_mm + dy_mm
-        db_mm = dx_mm - dy_mm
-
-        steps_a = int(round(da_mm * config.STEPS_PER_MM))
-        steps_b = int(round(db_mm * config.STEPS_PER_MM))
+        steps_a, steps_b = cartesian_to_motor_steps(dx_mm, dy_mm)
 
         abs_steps_a = abs(steps_a)
         abs_steps_b = abs(steps_b)
@@ -581,8 +574,11 @@ if __name__ == '__main__':
     if args.home:
         ctrl = CoreXYController(dry_run=args.dry_run, soft_limits=not args.no_soft_limits)
         try:
+            if ctrl.dry_run and not args.dry_run:
+                print("Аппаратный поиск нуля недоступен. Проверьте подключение к pigpiod.", file=sys.stderr)
+                sys.exit(1)
             ctrl.enable_motors()
-            ctrl.limit_switches.home_all(ctrl)
+            sys.exit(0 if ctrl.limit_switches.home_all(ctrl) else 1)
         finally:
             ctrl.cleanup()
     elif args.auto:

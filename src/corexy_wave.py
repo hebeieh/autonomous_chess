@@ -35,6 +35,15 @@ from src.limit_switches import LimitSwitchController
 MAX_STEPS_PER_WAVE_CHUNK = 2500
 
 
+def cartesian_to_motor_steps(dx_mm: float, dy_mm: float) -> tuple[int, int]:
+    """Преобразует смещение доски в шаги левого (A) и правого (B) моторов."""
+    motor_x_mm = dx_mm * config.COREXY_X_DIRECTION
+    return (
+        round((motor_x_mm + dy_mm) * config.STEPS_PER_MM),
+        round((motor_x_mm - dy_mm) * config.STEPS_PER_MM),
+    )
+
+
 class BaseWaveController:
     """Базовый интерфейс контроллера движения."""
 
@@ -102,10 +111,7 @@ class MockWaveController(BaseWaveController):
         self.current_x += dx_mm
         self.current_y += dy_mm
         dist = math.hypot(dx_mm, dy_mm)
-        da = dx_mm + dy_mm
-        db = dx_mm - dy_mm
-        steps_a = int(round(da * config.STEPS_PER_MM))
-        steps_b = int(round(db * config.STEPS_PER_MM))
+        steps_a, steps_b = cartesian_to_motor_steps(dx_mm, dy_mm)
         travel_time = dist / speed_mm_s if speed_mm_s > 0 else 0.01
 
         print(f"[MOCK-WAVE] Ход CoreXY: dX={dx_mm:+.1f} мм, dY={dy_mm:+.1f} мм "
@@ -184,11 +190,7 @@ class PigpioWaveController(BaseWaveController):
         """
         if self._is_blocked_by_limit(dx_mm, dy_mm):
             return
-        da_mm = dx_mm + dy_mm
-        db_mm = dx_mm - dy_mm
-
-        steps_a = int(round(da_mm * config.STEPS_PER_MM))
-        steps_b = int(round(db_mm * config.STEPS_PER_MM))
+        steps_a, steps_b = cartesian_to_motor_steps(dx_mm, dy_mm)
 
         abs_a = abs(steps_a)
         abs_b = abs(steps_b)

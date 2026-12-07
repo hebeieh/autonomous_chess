@@ -53,6 +53,8 @@ class DashboardState:
         # Позиция
         self.x_mm: float = 0.0
         self.y_mm: float = 0.0
+        self.position_known: bool = True
+        self.homing_in_progress: bool = False
         
         # Слушатели SSE
         self.subscribers = []
@@ -122,6 +124,7 @@ def api_status():
             "motors_enabled": state.motors_enabled,
             "magnet_active": state.magnet_active,
             "limit_switches": dict(state.limit_states),
+            "position_known": state.position_known,
             "position": {
                 "x_mm": round(state.x_mm, 2),
                 "y_mm": round(state.y_mm, 2)
@@ -139,6 +142,7 @@ def api_stream():
         last_sent_magnet = None
         last_sent_power = None
         last_sent_limits = None
+        last_sent_position_known = None
         last_heartbeat = time.time()
         
         while state.running:
@@ -150,6 +154,7 @@ def api_stream():
                 cur_magnet = state.magnet_active
                 cur_power = state.motors_enabled
                 cur_limits = dict(state.limit_states)
+                position_known = state.position_known
                 scan_hz = round(state.scan_hz, 1)
 
             changed = (
@@ -159,6 +164,7 @@ def api_stream():
                 cur_magnet != last_sent_magnet or
                 cur_power != last_sent_power or
                 cur_limits != last_sent_limits or
+                position_known != last_sent_position_known or
                 (now - last_heartbeat > 0.5)
             )
 
@@ -170,6 +176,7 @@ def api_stream():
                     "motors_enabled": cur_power,
                     "magnet_active": cur_magnet,
                     "limit_switches": cur_limits,
+                    "position_known": position_known,
                     "position": {"x": cur_x, "y": cur_y},
                     "timestamp": now
                 }
@@ -180,6 +187,7 @@ def api_stream():
                 last_sent_magnet = cur_magnet
                 last_sent_power = cur_power
                 last_sent_limits = cur_limits
+                last_sent_position_known = position_known
                 last_heartbeat = now
 
             time.sleep(0.04)  # ~25 Гц частота обновления для плавного отклика UI
@@ -205,6 +213,11 @@ def api_jog():
     speed = float(data.get("speed", default_spd))
 
     with state.lock:
+        if state.homing_in_progress:
+            return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
+        if not state.position_known:
+            return jsonify({"status": "error", "message": "Позиция неизвестна. Выполните поиск нуля."}), 409
+
         new_x = state.x_mm + dx
         new_y = state.y_mm + dy
 
@@ -235,41 +248,49 @@ def api_jog():
 
 @app.route("/api/motor/homing", methods=["POST"])
 def api_homing():
-    """Запуск поиска нуля по механическим концевикам X/Y (или сброс в эмуляторе)."""
+    """Запуск поиска нуля по концевикам X/Y."""
     with state.lock:
-        try:
-            if state.limit_switches and state.wave_controller and not state.dry_run:
-                if not state.motors_enabled:
-                    state.wave_controller.enable_motors()
-                    state.motors_enabled = True
-                ok = state.limit_switches.home_all(state.wave_controller)
-                if not ok:
-                    return jsonify({
-                        "status": "error",
-                        "message": "Концевик не сработал при поиске нуля!"
-                    }), 500
-                state.x_mm = 0.0
-                state.y_mm = 0.0
-                return jsonify({
-                    "status": "ok",
-                    "message": "Homing по концевикам X/Y успешно завершен: X=0.0, Y=0.0",
-                    "position": {"x": 0.0, "y": 0.0}
-                })
-            else:
-                # Эмуляция Homing
-                if state.limit_switches and state.wave_controller:
-                    state.limit_switches.home_all(state.wave_controller)
-                else:
-                    time.sleep(0.3)
-                state.x_mm = 0.0
-                state.y_mm = 0.0
-                return jsonify({
-                    "status": "ok",
-                    "message": "Калибровка нуля выполнена (эмуляция): X=0.0, Y=0.0",
-                    "position": {"x": 0.0, "y": 0.0}
-                })
-        except Exception as e:
-            return jsonify({"status": "error", "message": str(e)}), 500
+        if state.homing_in_progress:
+            return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
+
+        controller = state.wave_controller
+        switches = state.limit_switches
+        dry_run = state.dry_run
+        if controller is None or switches is None or switches.dry_run != dry_run:
+            return jsonify({"status": "error", "message": "Контроллер или концевики недоступны."}), 503
+
+        state.homing_in_progress = True
+        state.position_known = False
+
+    try:
+        if not controller.motors_enabled:
+            controller.enable_motors()
+        with state.lock:
+            state.motors_enabled = controller.motors_enabled
+
+        if not switches.home_all(controller):
+            return jsonify({
+                "status": "error",
+                "message": "Поиск нуля прерван: концевик не сработал или не отпустился."
+            }), 500
+
+        with state.lock:
+            state.x_mm = controller.current_x
+            state.y_mm = controller.current_y
+            state.position_known = True
+            position = {"x": state.x_mm, "y": state.y_mm}
+
+        mode = " (эмуляция)" if dry_run else ""
+        return jsonify({
+            "status": "ok",
+            "message": f"Поиск нуля по концевикам X/Y завершён{mode}.",
+            "position": position,
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        with state.lock:
+            state.homing_in_progress = False
 
 
 @app.route("/api/motor/power", methods=["POST"])
@@ -277,6 +298,9 @@ def api_motor_power():
     """Включение/выключение питания обмоток шаговых двигателей."""
     data = request.get_json(silent=True) or {}
     with state.lock:
+        if state.homing_in_progress:
+            return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
+
         target_state = data.get("state")
         if target_state is None:
             # Переключение тумблера
@@ -384,7 +408,6 @@ def api_mock_reset():
 def create_app(mock_mcp: bool = False, dry_run: bool = False):
     """Инициализация приложения и оборудования."""
     state.mock_mcp = mock_mcp
-    state.dry_run = dry_run
 
     # Инициализация матрицы MCP23017
     try:
@@ -408,13 +431,11 @@ def create_app(mock_mcp: bool = False, dry_run: bool = False):
 
     # Инициализация контроллера CoreXY
     state.wave_controller = create_wave_controller(dry_run=dry_run)
+    state.dry_run = isinstance(state.wave_controller, MockWaveController)
+    state.motors_enabled = state.wave_controller.motors_enabled
 
     # Инициализация механических концевиков V-156-1C25 (GPIO 16 / GPIO 26)
-    if state.wave_controller.limit_switches is not None:
-        state.limit_switches = state.wave_controller.limit_switches
-    else:
-        pi_handle = getattr(state.wave_controller, "pi", None)
-        state.limit_switches = LimitSwitchController(pi=pi_handle, dry_run=dry_run or pi_handle is None)
+    state.limit_switches = state.wave_controller.limit_switches
 
     # Запуск фонового потока опроса матрицы
     scanner_thread = threading.Thread(target=background_matrix_scanner, daemon=True)
