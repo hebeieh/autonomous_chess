@@ -314,7 +314,7 @@ def api_stream():
 
 @app.route("/api/motor/jog", methods=["POST"])
 def api_jog():
-    """Шаговое перемещение каретки."""
+    """Шаговое перемещение от верхнего левого нуля: +X вправо, +Y вниз."""
     data = request.get_json(silent=True) or {}
     dx = float(data.get("dx", 0.0))
     dy = float(data.get("dy", 0.0))
@@ -428,6 +428,8 @@ def api_motor_power():
                 else:
                     state.wave_controller.disable_motors()
             state.motors_enabled = bool(target_state)
+            if not state.dry_run and not state.motors_enabled:
+                state.position_known = False
         except Exception as e:
             return jsonify({"status": "error", "message": str(e)}), 500
 
@@ -551,6 +553,9 @@ def create_app(mock_mcp: bool = False, dry_run: bool = False):
     state.wave_controller = create_wave_controller(dry_run=dry_run)
     state.dry_run = isinstance(state.wave_controller, MockWaveController)
     state.motors_enabled = state.wave_controller.motors_enabled
+    state.x_mm = state.wave_controller.current_x
+    state.y_mm = state.wave_controller.current_y
+    state.position_known = state.dry_run
 
     # Инициализация механических концевиков V-156-1C25 (GPIO 16 / GPIO 26)
     state.limit_switches = state.wave_controller.limit_switches

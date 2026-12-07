@@ -29,6 +29,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnHoming = document.getElementById("btn-homing");
     const stepButtons = document.querySelectorAll(".btn-step");
     const jogButtons = document.querySelectorAll(".btn-jog");
+    const jogByKey = new Map(Array.from(jogButtons, (btn) => [btn.dataset.jogKey, btn]));
+    const jogKeyAliases = new Map(Object.entries({
+        ц: "w", ы: "s", ф: "a", в: "d", й: "q", у: "e", я: "z", с: "c",
+        arrowup: "w", arrowdown: "s", arrowleft: "a", arrowright: "d",
+    }));
 
     const btnMockStandard = document.getElementById("btn-mock-standard");
     const btnMockClear = document.getElementById("btn-mock-clear");
@@ -285,52 +290,14 @@ document.addEventListener("DOMContentLoaded", () => {
         if (evt.target.tagName === "INPUT" || evt.target.tagName === "TEXTAREA") return;
 
         const key = evt.key.toLowerCase();
+        const jogButton = jogByKey.get(jogKeyAliases.get(key) ?? key);
+        if (jogButton) {
+            evt.preventDefault();
+            jogButton.click();
+            return;
+        }
 
         switch (key) {
-            // Ортогональные направления
-            case "w":
-            case "ц":
-                evt.preventDefault();
-                executeJog(0, 1);
-                break;
-            case "s":
-            case "ы":
-                evt.preventDefault();
-                executeJog(0, -1);
-                break;
-            case "a":
-            case "ф":
-                evt.preventDefault();
-                executeJog(-1, 0);
-                break;
-            case "d":
-            case "в":
-                evt.preventDefault();
-                executeJog(1, 0);
-                break;
-
-            // Диагональные направления
-            case "q":
-            case "й":
-                evt.preventDefault();
-                executeJog(-1, 1);
-                break;
-            case "e":
-            case "у":
-                evt.preventDefault();
-                executeJog(1, 1);
-                break;
-            case "z":
-            case "я":
-                evt.preventDefault();
-                executeJog(-1, -1);
-                break;
-            case "c":
-            case "с":
-                evt.preventDefault();
-                executeJog(1, -1);
-                break;
-
             // Аппаратные действия
             case " ":
                 evt.preventDefault();

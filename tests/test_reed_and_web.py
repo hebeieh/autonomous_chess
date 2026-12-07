@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 import pytest
-from src.corexy_wave import MockWaveController
+from src.corexy_wave import BaseWaveController, MockWaveController
 from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS, REG_GPIOA, REG_GPIOB
 from test_motors import CoreXYController
@@ -183,6 +183,18 @@ def test_web_status_endpoint(client):
     assert data["dry_run"] is True
 
 
+def test_web_hardware_position_stays_unknown_until_homing(monkeypatch):
+    dashboard = web_dashboard.DashboardState()
+    dashboard.running = False
+    monkeypatch.setattr(web_dashboard, "state", dashboard)
+    monkeypatch.setattr(web_dashboard, "create_wave_controller", lambda dry_run: BaseWaveController())
+    app = create_app(mock_mcp=True)
+
+    with app.test_client() as hardware_client:
+        assert hardware_client.get("/api/status").json["position_known"] is False
+        assert hardware_client.post("/api/motor/jog", json={"dy": 10}).status_code == 409
+
+
 def test_web_jog_endpoint(client):
     # Начальный сброс в (0, 0)
     client.post("/api/motor/homing")
@@ -200,6 +212,10 @@ def test_web_jog_endpoint(client):
     assert resp_invalid.status_code == 400
     err_data = json.loads(resp_invalid.data)
     assert "Выход за габариты" in err_data["message"]
+
+    # Движение вверх от положительной Y возвращает каретку к верхней границе.
+    assert client.post("/api/motor/jog", json={"dy": -20}).json["position"] == {"x": 10.0, "y": 0.0}
+    assert client.post("/api/motor/jog", json={"dy": -1}).status_code == 400
 
 
 def test_web_magnet_endpoint(client):

@@ -129,11 +129,11 @@
                     <div class="telemetry-grid">
                         <div class="telemetry-item">
                             <span class="item-title">Координата X</span>
-                            <span class="item-val" id="pos-x">0.0 <small>мм</small></span>
+                            <span class="item-val" id="pos-x">—</span>
                         </div>
                         <div class="telemetry-item">
                             <span class="item-title">Координата Y</span>
-                            <span class="item-val" id="pos-y">0.0 <small>мм</small></span>
+                            <span class="item-val" id="pos-y">—</span>
                         </div>
                         <div class="telemetry-item">
                             <span class="item-title">Электромагнит</span>
@@ -174,17 +174,17 @@
                     <!-- 8-позиционный D-pad -->
                     <div class="dpad-container">
                         <div class="dpad-grid">
-                            <button class="btn btn-jog" data-dx="-1" data-dy="1" title="Вверх-Влево (Q)">↖<span class="kbd">Q</span></button>
-                            <button class="btn btn-jog" data-dx="0" data-dy="1" title="Вверх (W)">↑<span class="kbd">W</span></button>
-                            <button class="btn btn-jog" data-dx="1" data-dy="1" title="Вверх-Вправо (E)">↗<span class="kbd">E</span></button>
+                            <button class="btn btn-jog" data-jog-key="q" data-dx="-1" data-dy="-1" title="Вверх-Влево (Q)">↖<span class="kbd">Q</span></button>
+                            <button class="btn btn-jog" data-jog-key="w" data-dx="0" data-dy="-1" title="Вверх (W)">↑<span class="kbd">W</span></button>
+                            <button class="btn btn-jog" data-jog-key="e" data-dx="1" data-dy="-1" title="Вверх-Вправо (E)">↗<span class="kbd">E</span></button>
 
-                            <button class="btn btn-jog" data-dx="-1" data-dy="0" title="Влево (A)">←<span class="kbd">A</span></button>
-                            <button class="btn btn-jog-center" id="btn-homing" title="Поиск нуля по концевикам V-156-1C25 (H)">🎯<span class="kbd">H</span></button>
-                            <button class="btn btn-jog" data-dx="1" data-dy="0" title="Вправо (D)">→<span class="kbd">D</span></button>
+                            <button class="btn btn-jog" data-jog-key="a" data-dx="-1" data-dy="0" title="Влево (A)">←<span class="kbd">A</span></button>
+                            <button class="btn btn-jog-center" id="btn-homing" title="Поиск нуля в верхнем левом углу (H)">🎯<span class="kbd">H</span></button>
+                            <button class="btn btn-jog" data-jog-key="d" data-dx="1" data-dy="0" title="Вправо (D)">→<span class="kbd">D</span></button>
 
-                            <button class="btn btn-jog" data-dx="-1" data-dy="-1" title="Вниз-Влево (Z)">↙<span class="kbd">Z</span></button>
-                            <button class="btn btn-jog" data-dx="0" data-dy="-1" title="Вниз (S)">↓<span class="kbd">S</span></button>
-                            <button class="btn btn-jog" data-dx="1" data-dy="-1" title="Вниз-Вправо (C)">↘<span class="kbd">C</span></button>
+                            <button class="btn btn-jog" data-jog-key="z" data-dx="-1" data-dy="1" title="Вниз-Влево (Z)">↙<span class="kbd">Z</span></button>
+                            <button class="btn btn-jog" data-jog-key="s" data-dx="0" data-dy="1" title="Вниз (S)">↓<span class="kbd">S</span></button>
+                            <button class="btn btn-jog" data-jog-key="c" data-dx="1" data-dy="1" title="Вниз-Вправо (C)">↘<span class="kbd">C</span></button>
                         </div>
                     </div>
 
