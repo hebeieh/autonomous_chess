@@ -134,8 +134,10 @@ MAX_X_MM = WORK_AREA_X_MM
 MAX_Y_MM = WORK_AREA_Y_MM
 DEFAULT_SPEED_MM_S = DEFAULT_TEST_SPEED_MM_S
 
-# Шахматное поле центрировано внутри зоны перемещения:
-# Отступ слева и справа: (420 - 408) / 2 = 6.0 мм
-# Отступ сверху и снизу: (360 - 272) / 2 = 44.0 мм
-OFFSET_X_MM = (WORK_AREA_X_MM - GRID_WIDTH_MM) / 2.0  # 6.0 мм
-OFFSET_Y_MM = (WORK_AREA_Y_MM - GRID_HEIGHT_MM) / 2.0  # 44.0 мм
+# Измеренный центр A8 относительно нуля каретки после поиска концевиков.
+A8_CENTER_X_MM = 76.0
+A8_CENTER_Y_MM = 11.0
+
+# A8 находится в третьей колонке и первой строке полной сетки.
+OFFSET_X_MM = A8_CENTER_X_MM - 2.5 * SQUARE_SIZE_MM
+OFFSET_Y_MM = A8_CENTER_Y_MM - 0.5 * SQUARE_SIZE_MM

@@ -62,8 +62,11 @@ def execute_board_move(mover, board, move):
         source = square_to_xy(chess.square_name(origin))
         target = square_to_xy(chess.square_name(destination))
         if castle_rook:
-            # Объезд короля по внешней стороне первой или восьмой горизонтали.
-            seam = source[1] + (1 if board.turn == chess.WHITE else -1) * config.SQUARE_SIZE_MM / 2
+            # Внешний шов может оказаться за пределами хода после калибровки поля.
+            offset = (1 if board.turn == chess.WHITE else -1) * config.SQUARE_SIZE_MM / 2
+            seam = source[1] + offset
+            if not 0 <= seam <= config.MAX_Y_MM:
+                seam = source[1] - offset
             waypoints = ((source[0], seam), (target[0], seam), target)
         elif board.piece_type_at(origin) == chess.KNIGHT:
             waypoints = knight_waypoints(source, target)

@@ -168,6 +168,8 @@ def test_web_index_page(client):
     assert 'data-square="e4"' in html
     assert 'data-square="a1"' in html
     assert 'data-square="h8"' in html
+    assert 'src="/static/app.js?v=' in html
+    assert "Проверить A8 (76, 11 мм)" in html
 
 
 def test_web_status_endpoint(client):
@@ -193,6 +195,7 @@ def test_web_hardware_position_stays_unknown_until_homing(monkeypatch):
     with app.test_client() as hardware_client:
         assert hardware_client.get("/api/status").json["position_known"] is False
         assert hardware_client.post("/api/motor/jog", json={"dy": 10}).status_code == 409
+        assert hardware_client.post("/api/motor/test-a8").status_code == 409
 
 
 def test_web_jog_endpoint(client):
@@ -216,6 +219,34 @@ def test_web_jog_endpoint(client):
     # Движение вверх от положительной Y возвращает каретку к верхней границе.
     assert client.post("/api/motor/jog", json={"dy": -20}).json["position"] == {"x": 10.0, "y": 0.0}
     assert client.post("/api/motor/jog", json={"dy": -1}).status_code == 400
+
+
+def test_web_jog_preserves_position_when_limit_blocks_move(client):
+    assert client.post("/api/motor/homing").status_code == 200
+    assert client.post("/api/motor/jog", json={"dy": 34}).status_code == 200
+
+    switches = state.wave_controller.limit_switches
+    switches.set_mock_state("y", True)
+    try:
+        assert client.post("/api/motor/jog", json={"dy": -34}).status_code == 409
+        status = client.get("/api/status").json
+        assert status["position"] == {"x_mm": 0.0, "y_mm": 34.0}
+        assert status["position_known"] is False
+    finally:
+        switches.set_mock_state("y", False)
+
+
+def test_web_a8_calibration_move_is_absolute_and_requires_magnet_off(client):
+    assert client.post("/api/motor/homing").status_code == 200
+    assert client.post("/api/motor/jog", json={"dx": 10, "dy": 20}).status_code == 200
+    assert client.post("/api/magnet", json={"state": True}).status_code == 200
+    assert client.post("/api/motor/test-a8").status_code == 409
+    assert client.post("/api/magnet", json={"state": False}).status_code == 200
+
+    response = client.post("/api/motor/test-a8")
+    assert response.status_code == 200
+    assert response.json["position"] == {"x": 76.0, "y": 11.0}
+    assert (state.wave_controller.current_x, state.wave_controller.current_y) == (76.0, 11.0)
 
 
 def test_web_magnet_endpoint(client):

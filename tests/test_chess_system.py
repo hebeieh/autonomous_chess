@@ -16,15 +16,13 @@ class TestChessCoordinates(unittest.TestCase):
     def test_board_corners(self):
         # a8 (верхний левый угол доски): col 2, row 0
         x, y = square_to_xy('a8')
-        self.assertAlmostEqual(x, config.OFFSET_X_MM + 2.5 * config.SQUARE_SIZE_MM)
-        self.assertAlmostEqual(y, config.OFFSET_Y_MM + 0.5 * config.SQUARE_SIZE_MM)
+        self.assertEqual((x, y), (76.0, 11.0))
         self.assertTrue(0 <= x <= config.WORK_AREA_X_MM)
         self.assertTrue(0 <= y <= config.WORK_AREA_Y_MM)
 
         # h1 (нижний правый угол доски): col 9, row 7
         x, y = square_to_xy('h1')
-        self.assertAlmostEqual(x, config.OFFSET_X_MM + 9.5 * config.SQUARE_SIZE_MM)
-        self.assertAlmostEqual(y, config.OFFSET_Y_MM + 7.5 * config.SQUARE_SIZE_MM)
+        self.assertEqual((x, y), (314.0, 249.0))
         self.assertTrue(0 <= x <= config.WORK_AREA_X_MM)
         self.assertTrue(0 <= y <= config.WORK_AREA_Y_MM)
 

@@ -164,6 +164,23 @@ def test_castling_rook_uses_seam_around_the_king():
     assert calls[3] == (calls[1][1][0], (king_center,))
 
 
+def test_black_castling_uses_the_inside_seam_when_the_outer_seam_is_above_zero():
+    board = chess.Board("4k2r/8/8/8/8/8/8/4K3 b k - 0 1")
+    calls = []
+
+    class Mover:
+        def transfer_between_coords(self, source, waypoints):
+            calls.append((source, waypoints))
+
+    execute_board_move(Mover(), board, board.parse_uci("e8g8"))
+
+    rook_source, waypoints = calls[2]
+    assert rook_source == square_to_xy("h8")
+    assert waypoints[:2] == ((314.0, 28.0), (246.0, 28.0))
+    assert waypoints[-1] == square_to_xy("f8")
+    assert all(y >= 0 for source, path in calls for _, y in (source, *path))
+
+
 def test_web_physical_game_waits_for_setup_then_homes_and_reads_player_move(monkeypatch):
     from src.corexy_wave import MockWaveController
 

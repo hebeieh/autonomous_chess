@@ -200,6 +200,9 @@
                             <span class="text">Питание моторов</span>
                             <span class="shortcut-tag">P</span>
                         </button>
+                        <button class="btn btn-action calibration-test" id="btn-test-a8" type="button">
+                            Проверить A8 ({{ "%g"|format(calibration_x) }}, {{ "%g"|format(calibration_y) }} мм)
+                        </button>
                     </div>
 
                     <!-- Уведомления и лог команд -->
@@ -223,6 +226,6 @@
         </main>
     </div>
 
-    <script src="/static/app.js"></script>
+    <script src="{{ url_for('static', filename='app.js', v=jog_script_version) }}"></script>
 </body>
 </html>

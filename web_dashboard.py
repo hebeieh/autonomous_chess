@@ -11,6 +11,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 import threading
@@ -21,6 +22,7 @@ import chess
 from flask import Flask, Response, jsonify, render_template, request
 
 import config
+from src.coordinates import square_to_xy
 from src.corexy_wave import BaseWaveController, MockWaveController, create_wave_controller
 from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
@@ -112,12 +114,16 @@ def background_matrix_scanner(poll_interval: float = 0.05):
 @app.route("/")
 def index():
     """Главная страница дашборда."""
+    calibration_x, calibration_y = square_to_xy("a8")
     return render_template(
         "index.html",
         files=CHESS_FILES,
         ranks=list(reversed(CHESS_RANKS)),
         mock_mcp=state.mock_mcp,
-        dry_run=state.dry_run
+        dry_run=state.dry_run,
+        calibration_x=calibration_x,
+        calibration_y=calibration_y,
+        jog_script_version=os.stat(os.path.join(app.static_folder, "app.js")).st_mtime_ns,
     )
 
 
@@ -320,7 +326,16 @@ def api_jog():
     dy = float(data.get("dy", 0.0))
     default_spd = getattr(config, "DEFAULT_TEST_SPEED_MM_S", 25.0)
     speed = float(data.get("speed", default_spd))
+    return move_dashboard_carriage(speed, dx=dx, dy=dy)
 
+
+@app.post("/api/motor/test-a8")
+def api_test_a8():
+    """Переместить каретку к измеренному центру A8 для проверки калибровки."""
+    return move_dashboard_carriage(config.DEFAULT_TEST_SPEED_MM_S, target=square_to_xy("a8"))
+
+
+def move_dashboard_carriage(speed, *, dx=0.0, dy=0.0, target=None):
     with state.lock:
         if state.game:
             return jsonify(status="error", message="Завершите партию для ручного управления."), 409
@@ -329,8 +344,19 @@ def api_jog():
         if not state.position_known:
             return jsonify({"status": "error", "message": "Позиция неизвестна. Выполните поиск нуля."}), 409
 
-        new_x = state.x_mm + dx
-        new_y = state.y_mm + dy
+        controller = state.wave_controller
+        if controller is None:
+            return jsonify(status="error", message="Контроллер движения недоступен."), 503
+
+        if target is None:
+            new_x = controller.current_x + dx
+            new_y = controller.current_y + dy
+        else:
+            if controller.magnet_active:
+                return jsonify(status="error", message="Отключите электромагнит перед проверкой A8."), 409
+            new_x, new_y = target
+            dx = new_x - controller.current_x
+            dy = new_y - controller.current_y
 
         # Проверка программных концевиков
         if not (0.0 <= new_x <= config.MAX_X_MM and 0.0 <= new_y <= config.MAX_Y_MM):
@@ -340,21 +366,21 @@ def api_jog():
             }), 400
 
         try:
-            if state.wave_controller:
-                if not state.motors_enabled:
-                    state.wave_controller.enable_motors()
-                    state.motors_enabled = True
+            if not controller.motors_enabled:
+                controller.enable_motors()
+                state.motors_enabled = True
 
-                state.wave_controller.move_cartesian(dx, dy, speed)
-                state.x_mm = new_x
-                state.y_mm = new_y
+            controller.move_cartesian(dx, dy, speed)
         except Exception as e:
+            state.position_known = False
             return jsonify({"status": "error", "message": str(e)}), 500
 
-    return jsonify({
-        "status": "ok",
-        "position": {"x": round(state.x_mm, 2), "y": round(state.y_mm, 2)}
-    })
+        state.x_mm, state.y_mm = controller.current_x, controller.current_y
+        if not (math.isclose(state.x_mm, new_x, abs_tol=1e-8) and
+                math.isclose(state.y_mm, new_y, abs_tol=1e-8)):
+            state.position_known = False
+            return jsonify(status="error", message="Контроллер не выполнил перемещение. Выполните поиск нуля."), 409
+        return jsonify(status="ok", position={"x": round(state.x_mm, 2), "y": round(state.y_mm, 2)})
 
 
 @app.route("/api/motor/homing", methods=["POST"])
