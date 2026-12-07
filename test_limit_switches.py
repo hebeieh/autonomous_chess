@@ -10,15 +10,17 @@
     python3 test_limit_switches.py            # Мониторинг нажатий в реальном времени
     python3 test_limit_switches.py --once     # Однократный опрос состояния
     python3 test_limit_switches.py --home     # Тест автопоиска нуля (X, затем Y)
+    python3 test_limit_switches.py --home --axis x --max-travel-mm 20 --speed 5
     python3 test_limit_switches.py --dry-run  # Режим эмуляции без Raspberry Pi
 """
 
 import argparse
+import math
 import sys
 import time
+from typing import Optional
 
-import config
-from src.corexy_wave import create_wave_controller
+from src.corexy_wave import MockWaveController, PigpioWaveController
 from src.limit_switches import LimitSwitchController
 
 
@@ -78,39 +80,79 @@ def run_monitor(switches: LimitSwitchController, once: bool = False):
         print(f"\n\n{C_CYAN}Мониторинг концевиков остановлен.{C_RESET}")
 
 
-def run_homing(switches: LimitSwitchController, dry_run: bool = False):
+def run_homing(
+    dry_run: bool, axis: str, max_travel_mm: Optional[float], speed: Optional[float]
+) -> int:
     """Тест автопоиска нуля по механическим концевикам."""
-    print(f"\n{C_BOLD}{C_CYAN}=== АВТОПОИСК НУЛЯ ПО КОНЦЕВИКАМ V-156-1C25 ==={C_RESET}")
-    print("Каретка поедет к упорам X=0 и Y=0 до срабатывания концевиков.")
-
-    controller = create_wave_controller(dry_run=dry_run)
+    controller = MockWaveController() if dry_run else PigpioWaveController()
     try:
+        switches = controller.limit_switches
+        if switches is None or switches.dry_run != dry_run:
+            raise RuntimeError("Контроллер концевиков недоступен.")
+
+        mode = "ЭМУЛЯЦИЯ (--dry-run)" if dry_run else "АППАРАТНЫЙ (pigpio DMA)"
+        print(f"\n{C_BOLD}{C_CYAN}=== АВТОПОИСК НУЛЯ ПО КОНЦЕВИКАМ V-156-1C25 ==={C_RESET}")
+        print(f"Режим: {mode}. Активный уровень GPIO: {switches.active_state}.")
+        initial = switches.get_states()
+        print(f"До поиска: X (GPIO {switches.x_pin}) {format_switch_badge(initial['x'])}, "
+              f"Y (GPIO {switches.y_pin}) {format_switch_badge(initial['y'])}")
+
         controller.enable_motors()
-        ok = switches.home_all(controller)
-        if ok:
-            print(f"\n{C_GREEN}{C_BOLD}✓ Homing по концевикам завершен! Позиция: X={controller.current_x:.1f}, Y={controller.current_y:.1f}{C_RESET}")
-        else:
-            print(f"\n{C_RED}✗ Ошибка поиска нуля! Проверьте подключение концевиков и направление моторов.{C_RESET}")
+        axes = ("x", "y") if axis == "both" else (axis,)
+        for name in axes:
+            ok = switches.home_axis(name, controller, speed_mm_s=speed, max_travel_mm=max_travel_mm)
+            still_pressed = switches.is_triggered(name)
+            print(f"После поиска {name.upper()}: {format_switch_badge(still_pressed)}")
+            if not ok or (still_pressed and not dry_run):
+                print(f"{C_RED}Ось {name.upper()}: поиск нуля не пройден.{C_RESET}", file=sys.stderr)
+                return 1
+
+        result = "Имитация поиска нуля завершена" if dry_run else "Аппаратный поиск нуля пройден"
+        print(f"{C_GREEN}{C_BOLD}{result}: {', '.join(axes).upper()}.{C_RESET}")
+        return 0
     finally:
         controller.cleanup()
 
 
-def main():
+def positive_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("ожидается положительное конечное число")
+    return number
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description="Тест концевых выключателей V-156-1C25 (X и Y)")
     parser.add_argument("--dry-run", action="store_true", help="Режим эмуляции без подключения к pigpiod")
-    parser.add_argument("--once", action="store_true", help="Однократно вывести состояние концевиков и выйти")
-    parser.add_argument("--home", action="store_true", help="Запустить механический поиск нуля по концевикам")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--once", action="store_true", help="Однократно вывести состояние концевиков и выйти")
+    modes.add_argument("--home", action="store_true", help="Запустить механический поиск нуля по концевикам")
+    parser.add_argument("--axis", choices=("x", "y", "both"), help="Ось для --home (по умолчанию обе)")
+    parser.add_argument("--max-travel-mm", type=positive_float, help="Предел хода к концевику на ось для --home, мм")
+    parser.add_argument("--speed", type=positive_float, help="Скорость поиска для --home, мм/с")
     args = parser.parse_args()
+    if not args.home and any(value is not None for value in (args.axis, args.max_travel_mm, args.speed)):
+        parser.error("--axis, --max-travel-mm и --speed требуют --home")
 
-    switches = LimitSwitchController(dry_run=args.dry_run)
     try:
         if args.home:
-            run_homing(switches, dry_run=args.dry_run)
-        else:
+            return run_homing(args.dry_run, args.axis or "both", args.max_travel_mm, args.speed)
+
+        switches = LimitSwitchController(dry_run=args.dry_run)
+        try:
+            if switches.dry_run and not args.dry_run:
+                raise RuntimeError("Концевики недоступны. Проверьте модуль pigpio и запуск pigpiod.")
             run_monitor(switches, once=args.once)
-    finally:
-        switches.cleanup()
+        finally:
+            switches.cleanup()
+        return 0
+    except KeyboardInterrupt:
+        print("\nТест прерван (Ctrl+C).", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        print(f"{C_RED}Ошибка: {exc}{C_RESET}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

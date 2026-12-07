@@ -130,8 +130,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // 3. Телеметрия приводов
         if (data.position) {
-            if (posXEl) posXEl.innerHTML = `${data.position.x.toFixed(1)} <small>мм</small>`;
-            if (posYEl) posYEl.innerHTML = `${data.position.y.toFixed(1)} <small>мм</small>`;
+            if (posXEl) posXEl.innerHTML = data.position_known === false ? "—" : `${data.position.x.toFixed(1)} <small>мм</small>`;
+            if (posYEl) posYEl.innerHTML = data.position_known === false ? "—" : `${data.position.y.toFixed(1)} <small>мм</small>`;
         }
 
         if (data.magnet_active !== undefined) {

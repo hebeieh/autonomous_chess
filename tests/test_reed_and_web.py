@@ -12,6 +12,8 @@ from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
 from test_motors import CoreXYController
 from web_dashboard import create_app, state
 import config
+import test_limit_switches as limit_switch_cli
+import web_dashboard
 
 
 # ==============================================================================
@@ -73,6 +75,32 @@ def test_wave_controller_limit_guard_blocks_negative_only():
     # Положительный отъезд (в сторону от концевика) разрешен
     ctrl.move_cartesian(5.0, 0.0, 20.0)
     assert ctrl.current_x == 15.0
+
+
+def test_motor_cli_reverses_x_motor_directions_without_changing_y(monkeypatch):
+    controller = CoreXYController(dry_run=True, soft_limits=False)
+    monkeypatch.setattr(controller, "_step_pulse", lambda **kwargs: None)
+    left = config.MOTOR_LEFT.dir_pin
+    right = config.MOTOR_RIGHT.dir_pin
+
+    for dx, dy, expected in [(1.0, 0.0, (0, 0)), (-1.0, 0.0, (1, 1)), (0.0, 1.0, (1, 0))]:
+        controller.move_cartesian(dx, dy, 5.0)
+        assert (controller.pi.read(left), controller.pi.read(right)) == expected
+
+    assert (controller.pos_x, controller.pos_y) == (0.0, 1.0)
+
+
+def test_switch_cli_hardware_failure_has_no_simulated_success(monkeypatch, capsys):
+    def unavailable():
+        raise ConnectionError("pigpiod unavailable")
+
+    monkeypatch.setattr(limit_switch_cli, "PigpioWaveController", unavailable)
+    monkeypatch.setattr(sys, "argv", ["test_limit_switches.py", "--home"])
+
+    assert limit_switch_cli.main() == 1
+    output = capsys.readouterr()
+    assert "pigpiod unavailable" in output.err
+    assert "завершена" not in output.out
 
 
 def test_main_dry_run_auto_homing_and_skip_home():
@@ -204,6 +232,64 @@ def test_web_homing_endpoint(client):
     assert data["status"] == "ok"
     assert data["position"]["x"] == 0.0
     assert data["position"]["y"] == 0.0
+    assert "эмуляция" in data["message"]
+
+
+@pytest.mark.parametrize("x_switch", ["working", "stuck_pressed", "stuck_after_hit", "missing"])
+def test_web_homing_uses_physical_switches(monkeypatch, x_switch):
+    dashboard = web_dashboard.DashboardState()
+    monkeypatch.setattr(web_dashboard, "state", dashboard)
+
+    controller = MockWaveController()
+    switches = controller.limit_switches
+    switches.dry_run = False
+    dashboard.wave_controller = controller
+    dashboard.limit_switches = switches
+    dashboard.x_mm = controller.current_x = 2.0
+    dashboard.y_mm = controller.current_y = 3.0
+    physical = {"x": 2.0, "y": 3.0}
+    moves = []
+
+    def read_switch(axis):
+        if axis == "x" and x_switch == "missing":
+            return False
+        if axis == "x" and x_switch == "stuck_pressed":
+            return True
+        if axis == "x" and x_switch == "stuck_after_hit" and any(dx > 0 for dx, _ in moves):
+            return True
+        return physical[axis] <= 0.0
+
+    def move(dx, dy, speed):
+        assert controller.motors_enabled
+        physical["x"] += dx
+        physical["y"] += dy
+        controller.current_x += dx
+        controller.current_y += dy
+        moves.append((dx, dy))
+
+    monkeypatch.setattr(switches, "is_triggered", read_switch)
+    monkeypatch.setattr(controller, "move_cartesian", move)
+
+    with web_dashboard.app.test_client() as hardware_client:
+        response = hardware_client.post("/api/motor/homing")
+        status = hardware_client.get("/api/status").get_json()
+
+        if x_switch == "working":
+            assert response.status_code == 200
+            assert response.get_json()["position"] == {"x": 0.0, "y": 0.0}
+            assert status["position_known"] is True
+            assert physical == {"x": config.HOMING_BACKOFF_MM, "y": config.HOMING_BACKOFF_MM}
+            first_y_move = next(i for i, (_, dy) in enumerate(moves) if dy)
+            assert moves[first_y_move - 1] == (config.HOMING_BACKOFF_MM, 0.0)
+        else:
+            assert response.status_code == 500
+            assert status["position_known"] is False
+            assert status["position"] == {"x_mm": 2.0, "y_mm": 3.0}
+            assert all(dy == 0.0 for _, dy in moves)
+            assert hardware_client.post("/api/motor/jog", json={"dx": 1}).status_code == 409
+
+    assert controller.limit_guard_enabled is True
+    assert dashboard.homing_in_progress is False
 
 
 # ==============================================================================
