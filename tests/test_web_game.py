@@ -1,4 +1,5 @@
 import math
+import threading
 
 import chess
 import pytest
@@ -86,7 +87,9 @@ def test_physical_player_and_bot_captures_wait_for_manual_removal(monkeypatch):
     assert game.view["history"] == ["e4", "d5", "exd5", "Qxd5"]
 
 
-def test_knight_route_offsets_nearby_pieces_and_restores_them():
+@pytest.mark.parametrize("clearance_mm", [5.0, 8.0])
+def test_knight_route_offsets_nearby_pieces_and_restores_them(monkeypatch, clearance_mm):
+    monkeypatch.setattr("config.KNIGHT_CLEARANCE_MM", clearance_mm)
     board = chess.Board()
     calls = []
 
@@ -101,7 +104,7 @@ def test_knight_route_offsets_nearby_pieces_and_restores_them():
     assert {source for source, _ in shifts} == centers
     seam_x = (square_to_xy("b1")[0] + square_to_xy("c3")[0]) / 2
     for (x, y), ((shift_x, shift_y),) in shifts:
-        assert math.hypot(x - shift_x, y - shift_y) == pytest.approx(5)
+        assert math.hypot(x - shift_x, y - shift_y) == pytest.approx(clearance_mm)
         assert abs(shift_x - seam_x) > abs(x - seam_x)
     assert calls[len(centers)][0] == square_to_xy("b1")
     assert calls[len(centers)][1][-1] == square_to_xy("c3")
@@ -179,6 +182,54 @@ def test_black_castling_uses_the_inside_seam_when_the_outer_seam_is_above_zero()
     assert waypoints[:2] == ((314.0, 28.0), (246.0, 28.0))
     assert waypoints[-1] == square_to_xy("f8")
     assert all(y >= 0 for source, path in calls for _, y in (source, *path))
+
+
+def test_dashboard_knight_test_checks_placement_and_excludes_other_motion(monkeypatch):
+    from src.corexy_wave import MockWaveController
+
+    state = web_dashboard.DashboardState()
+    monkeypatch.setattr(web_dashboard, "state", state)
+    state.wave_controller = MockWaveController()
+    observed = {"d4", "a1"}
+    state.matrix = type("Matrix", (), {"get_active_squares": lambda self: sorted(observed)})()
+    started = threading.Event()
+    finish = threading.Event()
+
+    def execute(mover, move, occupied, clearance):
+        assert mover.controller.motors_enabled
+        assert move.uci() == "d4e6"
+        assert clearance == 7.5
+        assert {chess.square_name(square) for square in occupied} == {"d4", "e4", "d5", "e5", "d6"}
+        started.set()
+        assert finish.wait(timeout=3)
+        observed.remove("d4")
+        observed.add("e6")
+
+    monkeypatch.setattr(web_dashboard, "execute_knight_move", execute)
+
+    with web_dashboard.app.test_client() as client:
+        page = client.get("/test/knight").get_data(as_text=True)
+        for square, marker in (("d4", "source"), ("e6", "target"), ("e4", "blocker"),
+                               ("d5", "blocker"), ("e5", "blocker"), ("d6", "blocker")):
+            assert f'data-square="{square}" data-marker="{marker}"' in page
+        assert client.post("/api/test/knight", json={"clearance_mm": 17}).status_code == 400
+        result = client.post("/api/test/knight")
+        assert result.status_code == 409 and "a1" in result.json["message"]
+        assert not state.wave_controller.motors_enabled
+
+        observed.clear()
+        observed.update(web_dashboard.KNIGHT_TEST_SETUP)
+        assert client.post("/api/test/knight", json={"clearance_mm": 7.5}).status_code == 202
+        try:
+            assert started.wait(timeout=2)
+            assert client.get("/api/test/knight").json["phase"] == "running"
+            for url in ("/api/test/knight", "/api/motor/jog", "/api/motor/homing", "/api/motor/power", "/api/magnet"):
+                assert client.post(url).status_code == 409
+            assert client.post("/api/game/start", json={"difficulty": "medium"}).status_code == 409
+        finally:
+            finish.set()
+            state.knight_test_worker.join(timeout=3)
+        assert client.get("/api/test/knight").json["phase"] == "done"
 
 
 def test_web_physical_game_waits_for_setup_then_homes_and_reads_player_move(monkeypatch):

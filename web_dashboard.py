@@ -24,6 +24,10 @@ from flask import Flask, Response, jsonify, render_template, request
 import config
 from src.coordinates import square_to_xy
 from src.corexy_wave import BaseWaveController, MockWaveController, create_wave_controller
+from src.game_motion import (
+    KNIGHT_TEST_BLOCKERS, KNIGHT_TEST_MOVE, MAX_KNIGHT_CLEARANCE_MM,
+    execute_knight_move, validate_knight_clearance,
+)
 from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
 from src.piece_mover import PieceMover
@@ -36,6 +40,11 @@ log = logging.getLogger('werkzeug')
 log.setLevel(logging.ERROR)
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
+
+KNIGHT_TEST_START = chess.square_name(KNIGHT_TEST_MOVE.from_square)
+KNIGHT_TEST_END = chess.square_name(KNIGHT_TEST_MOVE.to_square)
+KNIGHT_TEST_SETUP = frozenset((*KNIGHT_TEST_BLOCKERS, KNIGHT_TEST_START))
+KNIGHT_TEST_RESULT = frozenset((*KNIGHT_TEST_BLOCKERS, KNIGHT_TEST_END))
 
 # Глобальное состояние
 class DashboardState:
@@ -64,10 +73,19 @@ class DashboardState:
         self.y_mm: float = 0.0
         self.position_known: bool = True
         self.homing_in_progress: bool = False
+        self.knight_test = {"phase": "idle"}
+        self.knight_test_worker: Optional[threading.Thread] = None
         
         # Слушатели SSE
         self.subscribers = []
         self.running = True
+
+    def motion_conflict(self):
+        if self.knight_test["phase"] == "running":
+            return "Выполняется проверка коня."
+        if self.homing_in_progress:
+            return "Выполняется поиск нуля."
+        return None
 
 
 state = DashboardState()
@@ -133,6 +151,104 @@ def game_page():
                            simulation=state.game_simulation)
 
 
+@app.get("/test/knight")
+def knight_test_page():
+    return render_template(
+        "knight_test.html", files=CHESS_FILES, ranks=reversed(CHESS_RANKS),
+        source=KNIGHT_TEST_START, target=KNIGHT_TEST_END, blockers=KNIGHT_TEST_BLOCKERS,
+        clearance=config.KNIGHT_CLEARANCE_MM, max_clearance=MAX_KNIGHT_CLEARANCE_MM,
+        simulation=state.game_simulation,
+    )
+
+
+def knight_test_mismatch(expected, observed):
+    details = []
+    if expected - observed:
+        details.append("пустые клетки " + ", ".join(sorted(expected - observed)))
+    if observed - expected:
+        details.append("лишние фигуры на " + ", ".join(sorted(observed - expected)))
+    return "; ".join(details)
+
+
+def run_knight_test(controller, clearance, simulation):
+    mover = PieceMover(controller)
+    result = {"phase": "done", "message": "Конь перемещён, соседние фигуры возвращены. "
+                                          "Проверьте выравнивание фигур по центрам клеток."}
+    try:
+        if not controller.motors_enabled:
+            controller.enable_motors()
+        occupied = {chess.parse_square(square) for square in KNIGHT_TEST_SETUP}
+        execute_knight_move(mover, KNIGHT_TEST_MOVE, occupied, clearance)
+        if not simulation:
+            mismatch = knight_test_mismatch(KNIGHT_TEST_RESULT, set(read_matrix()))
+            if mismatch:
+                result = {"phase": "mismatch", "message": "Датчики обнаружили расхождение после проверки. " + mismatch}
+    except Exception as exc:
+        app.logger.exception("Knight movement test failed")
+        try:
+            controller.set_electromagnet(False)
+        except Exception:
+            app.logger.exception("Failed to turn off the test electromagnet")
+        result = {"phase": "error", "message": f"Проверка прервана. {exc} Восстановите расстановку и выполните поиск нуля."}
+    finally:
+        with state.lock:
+            state.x_mm, state.y_mm = controller.current_x, controller.current_y
+            state.motors_enabled = controller.motors_enabled
+            state.magnet_active = controller.magnet_active
+            if result["phase"] == "error":
+                state.position_known = False
+            state.knight_test = result
+
+
+@app.get("/api/test/knight")
+def knight_test_status():
+    with state.lock:
+        return jsonify(state.knight_test)
+
+
+@app.post("/api/test/knight")
+def knight_test_start():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(message="Некорректные параметры проверки."), 400
+    try:
+        clearance = float(data.get("clearance_mm", config.KNIGHT_CLEARANCE_MM))
+        validate_knight_clearance(clearance)
+    except (TypeError, ValueError):
+        return jsonify(message=f"Укажите отступ от 1 до {MAX_KNIGHT_CLEARANCE_MM:g} мм."), 400
+
+    with state.lock:
+        if state.game:
+            return jsonify(message="Завершите партию перед проверкой коня."), 409
+        if conflict := state.motion_conflict():
+            return jsonify(message=conflict), 409
+        controller = state.wave_controller
+        simulation = state.game_simulation
+        if controller is None or state.matrix is None or (not simulation and (state.mock_mcp or state.dry_run)):
+            return jsonify(message="Для проверки нужны приводы и матрица герконов. "
+                                   "Для эмуляции запустите с --mock-mcp --dry-run."), 503
+        if not state.position_known:
+            return jsonify(message="Выполните поиск нуля в панели диагностики."), 409
+        if controller.magnet_active:
+            return jsonify(message="Отключите электромагнит в панели диагностики."), 409
+
+        if not simulation:
+            try:
+                observed = set(read_matrix())
+            except Exception:
+                app.logger.exception("Knight test could not read the reed matrix")
+                return jsonify(message="Не удалось опросить матрицу герконов."), 503
+            mismatch = knight_test_mismatch(KNIGHT_TEST_SETUP, observed)
+            if mismatch:
+                return jsonify(message="Расстановка отличается от схемы. " + mismatch), 409
+
+        state.knight_test = {"phase": "running", "message": "Каретка выполняет проверку. Дождитесь её остановки."}
+        state.knight_test_worker = threading.Thread(target=run_knight_test,
+                                                   args=(controller, clearance, simulation), daemon=True)
+        state.knight_test_worker.start()
+        return jsonify(state.knight_test), 202
+
+
 @app.get("/api/game")
 def game_status():
     with state.lock:
@@ -181,7 +297,7 @@ def game_start():
     if difficulty not in DIFFICULTIES:
         return jsonify(message="Выберите уровень сложности."), 400
     with state.lock:
-        if state.homing_in_progress or (state.game and state.game.worker.is_alive()):
+        if state.motion_conflict() or (state.game and state.game.worker.is_alive()):
             return jsonify(message="Дождитесь окончания текущего действия."), 409
         controller = state.wave_controller
         if controller is None or state.matrix is None or (
@@ -346,8 +462,8 @@ def move_dashboard_carriage(speed, *, dx=0.0, dy=0.0, target=None, engage_magnet
     with state.lock:
         if state.game:
             return jsonify(status="error", message="Завершите партию для ручного управления."), 409
-        if state.homing_in_progress:
-            return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
+        if conflict := state.motion_conflict():
+            return jsonify(status="error", message=conflict), 409
         if not state.position_known:
             return jsonify({"status": "error", "message": "Позиция неизвестна. Выполните поиск нуля."}), 409
 
@@ -405,8 +521,8 @@ def api_homing():
     with state.lock:
         if state.game:
             return jsonify(status="error", message="Завершите партию для ручного управления."), 409
-        if state.homing_in_progress:
-            return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
+        if conflict := state.motion_conflict():
+            return jsonify(status="error", message=conflict), 409
 
         controller = state.wave_controller
         switches = state.limit_switches
@@ -455,8 +571,8 @@ def api_motor_power():
     with state.lock:
         if state.game:
             return jsonify(status="error", message="Завершите партию для ручного управления."), 409
-        if state.homing_in_progress:
-            return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
+        if conflict := state.motion_conflict():
+            return jsonify(status="error", message=conflict), 409
 
         target_state = data.get("state")
         if target_state is None:
@@ -488,6 +604,8 @@ def api_magnet():
     with state.lock:
         if state.game:
             return jsonify(status="error", message="Завершите партию для ручного управления."), 409
+        if conflict := state.motion_conflict():
+            return jsonify(status="error", message=conflict), 409
         target_state = data.get("state")
         if target_state is None:
             target_state = not state.magnet_active
@@ -638,6 +756,8 @@ def main():
         state.running = False
         if state.game:
             state.game.worker.join()
+        if state.knight_test_worker:
+            state.knight_test_worker.join()
         if state.matrix:
             with state.matrix_lock:
                 state.matrix.close()

@@ -67,26 +67,34 @@ class TestChessPieceMoverAndGame(unittest.TestCase):
         self.assertAlmostEqual(controller.current_y, 0.0, places=1)
 
     def test_knight_seam_routing(self):
+        class RecordingMover(PieceMover):
+            def __init__(self, controller):
+                super().__init__(controller)
+                self.deliveries = []
+
+            def transfer_between_coords(self, source, waypoints):
+                super().transfer_between_coords(source, waypoints)
+                self.deliveries.append((source, (self.controller.current_x, self.controller.current_y)))
+
         controller = MockWaveController()
-        mover = PieceMover(controller)
+        mover = RecordingMover(controller)
         game = ChessGameSimulation(mover=mover, use_stockfish=False)
 
         # 1. Ход конем: b1 -> c3
         move_nc3 = chess.Move.from_uci("b1c3")
         game.execute_physical_move(move_nc3)
 
-        # Проверяем, что конечная позиция каретки совпадает с центром c3
-        target_x, target_y = square_to_xy("c3")
-        self.assertAlmostEqual(controller.current_x, target_x, places=1)
-        self.assertAlmostEqual(controller.current_y, target_y, places=1)
+        # После доставки коня каретка возвращает соседние фигуры.
+        delivery = mover.deliveries.index((square_to_xy("b1"), square_to_xy("c3")))
+        self.assertGreater(delivery, 0)
+        self.assertEqual(mover.deliveries[delivery + 1:],
+                         [(shifted, source) for source, shifted in reversed(mover.deliveries[:delivery])])
 
         # 2. Ход черным конем: b8 -> c6
         move_nc6 = chess.Move.from_uci("b8c6")
         game.execute_physical_move(move_nc6)
 
-        target_nc6_x, target_nc6_y = square_to_xy("c6")
-        self.assertAlmostEqual(controller.current_x, target_nc6_x, places=1)
-        self.assertAlmostEqual(controller.current_y, target_nc6_y, places=1)
+        self.assertIn((square_to_xy("b8"), square_to_xy("c6")), mover.deliveries)
 
         mover.return_to_origin()
         self.assertAlmostEqual(controller.current_x, 0.0, places=1)

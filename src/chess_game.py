@@ -14,6 +14,7 @@ import chess
 import chess.engine
 
 from src.piece_mover import PieceMover
+from src.game_motion import execute_board_move
 
 
 # Базовая оценка стоимости фигур для встроенного эвристического бота
@@ -238,9 +239,11 @@ class ChessGameSimulation:
             elif to_str == 'c8':  # Черная длинная
                 self.mover.transfer_piece('a8', 'd8')
 
+        elif is_knight:
+            execute_board_move(self.mover, self.board, move)
         else:
             # Обычный ход фигуры
-            self.mover.transfer_piece(from_str, to_str, is_knight=is_knight)
+            self.mover.transfer_piece(from_str, to_str)
 
         # 3. Превращение пешки
         if move.promotion:

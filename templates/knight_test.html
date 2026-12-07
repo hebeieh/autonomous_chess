@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Проверка хода коня · Автономные шахматы</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='knight_test.js') }}" defer></script>
+</head>
+<body data-simulation="{{ 'true' if simulation else 'false' }}">
+    <main class="app-container">
+        <header class="header">
+            <div>
+                <h1>Проверка хода коня</h1>
+                <p class="subtitle">{{ source.upper() }} → {{ target.upper() }}{% if simulation %} · Эмуляция{% endif %}</p>
+            </div>
+            <a class="btn btn-secondary" href="{{ url_for('index') }}">Диагностика</a>
+        </header>
+
+        <div class="knight-test-layout">
+            <section class="card knight-test-board" aria-label="Схема расстановки для проверки коня">
+                {% for rank in ranks %}
+                    {% set row = loop.index0 %}
+                    {% for file in files %}
+                        {% set square = file ~ rank %}
+                        {% set marker = 'source' if square == source else 'blocker' if square in blockers else 'target' if square == target else '' %}
+                        <div class="knight-test-square {{ 'dark' if (row + loop.index0) % 2 else 'light' }} {{ marker }}"
+                             data-square="{{ square }}" data-marker="{{ marker }}">
+                            <span class="knight-test-coordinate">{{ square }}</span>
+                            {% if marker == 'source' %}<span aria-label="Конь">♞</span>{% endif %}
+                            {% if marker == 'blocker' %}<span aria-label="Соседняя фигура">♟</span>{% endif %}
+                            {% if marker == 'target' %}<span aria-label="Пустая цель">◎</span>{% endif %}
+                        </div>
+                    {% endfor %}
+                {% endfor %}
+            </section>
+            <section class="card knight-test-controls">
+                <h2>Расстановка</h2>
+                <p>Поставьте коня на <strong>{{ source }}</strong> и по одной пешке на <strong>{{ blockers|join(', ') }}</strong>. Оставьте остальные клетки пустыми.</p>
+                <p>Выполните поиск нуля и выключите электромагнит в панели диагностики. Зелёная точка на схеме показывает срабатывание геркона.</p>
+                <form id="knight-test-form">
+                    <label for="knight-clearance">Отступ соседних фигур, мм</label>
+                    <input id="knight-clearance" name="clearance_mm" type="number" min="1"
+                           max="{{ max_clearance }}" step="any" value="{{ clearance }}" required>
+                    <button class="btn btn-action" id="start-knight-test" type="submit">Проверить ход</button>
+                </form>
+                <p id="knight-test-status" class="action-alert" role="status">Готово к проверке расстановки.</p>
+            </section>
+        </div>
+    </main>
+</body>
+</html>
