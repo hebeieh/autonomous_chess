@@ -170,6 +170,7 @@ def test_web_index_page(client):
     assert 'data-square="h8"' in html
     assert 'src="/static/app.js?v=' in html
     assert "Проверить A8 (76, 11 мм)" in html
+    assert "Включить электромагнит на A8" in html
 
 
 def test_web_status_endpoint(client):
@@ -247,6 +248,41 @@ def test_web_a8_calibration_move_is_absolute_and_requires_magnet_off(client):
     assert response.status_code == 200
     assert response.json["position"] == {"x": 76.0, "y": 11.0}
     assert (state.wave_controller.current_x, state.wave_controller.current_y) == (76.0, 11.0)
+
+
+def test_web_a8_pickup_enables_magnet_at_destination(client, monkeypatch):
+    assert client.post("/api/motor/homing").status_code == 200
+    controller = state.wave_controller
+    set_electromagnet = controller.set_electromagnet
+    activations = []
+
+    def record_magnet(active):
+        if active:
+            activations.append((controller.current_x, controller.current_y))
+        set_electromagnet(active)
+
+    monkeypatch.setattr(controller, "set_electromagnet", record_magnet)
+
+    response = client.post("/api/motor/pickup-a8")
+    assert response.status_code == 200
+    assert response.json["position"] == {"x": 76.0, "y": 11.0}
+    assert response.json["magnet_active"] is True
+    assert activations == [(76.0, 11.0)]
+    assert client.get("/api/status").json["magnet_active"] is True
+    assert client.post("/api/magnet", json={"state": False}).status_code == 200
+
+
+def test_web_a8_pickup_keeps_magnet_off_when_motion_is_blocked(client):
+    assert client.post("/api/motor/homing").status_code == 200
+    assert client.post("/api/motor/jog", json={"dx": 100, "dy": 20}).status_code == 200
+    switches = state.wave_controller.limit_switches
+    switches.set_mock_state("x", True)
+    try:
+        assert client.post("/api/motor/pickup-a8").status_code == 409
+        assert state.wave_controller.magnet_active is False
+        assert client.get("/api/status").json["magnet_active"] is False
+    finally:
+        switches.set_mock_state("x", False)
 
 
 def test_web_magnet_endpoint(client):

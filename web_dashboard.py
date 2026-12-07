@@ -335,7 +335,14 @@ def api_test_a8():
     return move_dashboard_carriage(config.DEFAULT_TEST_SPEED_MM_S, target=square_to_xy("a8"))
 
 
-def move_dashboard_carriage(speed, *, dx=0.0, dy=0.0, target=None):
+@app.post("/api/motor/pickup-a8")
+def api_pickup_a8():
+    """Включить электромагнит после перемещения каретки к центру A8."""
+    return move_dashboard_carriage(config.DEFAULT_TEST_SPEED_MM_S, target=square_to_xy("a8"),
+                                   engage_magnet=True)
+
+
+def move_dashboard_carriage(speed, *, dx=0.0, dy=0.0, target=None, engage_magnet=False):
     with state.lock:
         if state.game:
             return jsonify(status="error", message="Завершите партию для ручного управления."), 409
@@ -353,7 +360,7 @@ def move_dashboard_carriage(speed, *, dx=0.0, dy=0.0, target=None):
             new_y = controller.current_y + dy
         else:
             if controller.magnet_active:
-                return jsonify(status="error", message="Отключите электромагнит перед проверкой A8."), 409
+                return jsonify(status="error", message="Отключите электромагнит перед перемещением к A8."), 409
             new_x, new_y = target
             dx = new_x - controller.current_x
             dy = new_y - controller.current_y
@@ -380,7 +387,16 @@ def move_dashboard_carriage(speed, *, dx=0.0, dy=0.0, target=None):
                 math.isclose(state.y_mm, new_y, abs_tol=1e-8)):
             state.position_known = False
             return jsonify(status="error", message="Контроллер не выполнил перемещение. Выполните поиск нуля."), 409
-        return jsonify(status="ok", position={"x": round(state.x_mm, 2), "y": round(state.y_mm, 2)})
+
+        position = {"x": round(state.x_mm, 2), "y": round(state.y_mm, 2)}
+        if engage_magnet:
+            try:
+                controller.set_electromagnet(True)
+            except Exception as e:
+                return jsonify(status="error", message=str(e)), 500
+            state.magnet_active = controller.magnet_active
+            return jsonify(status="ok", position=position, magnet_active=state.magnet_active)
+        return jsonify(status="ok", position=position)
 
 
 @app.route("/api/motor/homing", methods=["POST"])

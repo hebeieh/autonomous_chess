@@ -28,6 +28,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnTogglePower = document.getElementById("btn-toggle-power");
     const btnHoming = document.getElementById("btn-homing");
     const btnTestA8 = document.getElementById("btn-test-a8");
+    const btnPickupA8 = document.getElementById("btn-pickup-a8");
     const stepButtons = document.querySelectorAll(".btn-step");
     const jogButtons = document.querySelectorAll(".btn-jog");
     const jogByKey = new Map(Array.from(jogButtons, (btn) => [btn.dataset.jogKey, btn]));
@@ -227,21 +228,27 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    btnTestA8?.addEventListener("click", async () => {
-        if (isJogging) return;
-        isJogging = true;
-        btnTestA8.disabled = true;
-        try {
-            showAlert("Каретка движется к центру A8…");
-            const { position } = await sendPost("/api/motor/test-a8");
-            showAlert(`Центр A8: X=${position.x.toFixed(1)} мм, Y=${position.y.toFixed(1)} мм`);
-        } catch (e) {
-            // Ошибка уже выведена в showAlert
-        } finally {
-            isJogging = false;
-            btnTestA8.disabled = false;
-        }
-    });
+    function bindA8Button(button, endpoint) {
+        button?.addEventListener("click", async () => {
+            if (isJogging) return;
+            isJogging = true;
+            button.disabled = true;
+            try {
+                showAlert("Каретка движется к центру A8…");
+                const { position, magnet_active } = await sendPost(endpoint);
+                const magnetMessage = magnet_active ? ". Электромагнит включён." : "";
+                showAlert(`Центр A8: X=${position.x.toFixed(1)} мм, Y=${position.y.toFixed(1)} мм${magnetMessage}`);
+            } catch (e) {
+                // Ошибка уже выведена в showAlert
+            } finally {
+                isJogging = false;
+                button.disabled = false;
+            }
+        });
+    }
+
+    bindA8Button(btnTestA8, "/api/motor/test-a8");
+    bindA8Button(btnPickupA8, "/api/motor/pickup-a8");
 
     // Toggle Magnet
     if (btnToggleMagnet) {
