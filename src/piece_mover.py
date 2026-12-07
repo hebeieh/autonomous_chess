@@ -11,6 +11,17 @@ from src.coordinates import square_to_xy, get_graveyard_xy
 from src.corexy_wave import BaseWaveController
 
 
+def knight_waypoints(source, target):
+    """Точки маршрута коня по межклеточному шву, включая цель."""
+    x1, y1 = source
+    x2, y2 = target
+    if abs(x2 - x1) < abs(y2 - y1):
+        seam_x = (x1 + x2) / 2
+        return ((seam_x, y1), (seam_x, y2), target)
+    seam_y = (y1 + y2) / 2
+    return ((x1, seam_y), (x2, seam_y), target)
+
+
 class PieceMover:
     """Манипулятор фигурами на шахматной доске CoreXY."""
 
@@ -37,6 +48,9 @@ class PieceMover:
             return  # Уже в нужной точке
 
         self.controller.move_cartesian(dx, dy, speed)
+        if (abs(target_x - self.controller.current_x) >= 0.1 or
+                abs(target_y - self.controller.current_y) >= 0.1):
+            raise RuntimeError("Каретка не дошла до заданной координаты.")
 
     def move_to_square(self, square_str: str, speed: float):
         """Переместить каретку в центр указанной клетки (например, 'e4')."""
@@ -55,6 +69,16 @@ class PieceMover:
         """Отпустить фигуру, отключив электромагнит."""
         self.controller.set_electromagnet(False)
 
+    def transfer_between_coords(self, source, waypoints):
+        """Перенос фигуры по заданному маршруту, в том числе вне центра клетки."""
+        self.move_to_coords(*source, self.speed_empty)
+        self.controller.set_electromagnet(True)
+        try:
+            for point in waypoints:
+                self.move_to_coords(*point, self.speed_piece)
+        finally:
+            self.drop_piece()
+
     def move_knight_via_seams(self, from_sq: str, to_sq: str):
         """
         Перемещение коня по межклеточным швам (Seam Routing) для предотвращения
@@ -66,44 +90,8 @@ class PieceMover:
         3. Смещение на 17 мм со шва в центр целевой клетки.
         """
         print(f"[MANIPULATOR] Перенос коня по швам: {from_sq} -> {to_sq}")
-        self.pickup_piece(from_sq)
-
-        x1, y1 = square_to_xy(from_sq)
-        x2, y2 = square_to_xy(to_sq)
-
-        dx = x2 - x1
-        dy = y2 - y1
-
-        half_sq = config.SQUARE_SIZE_MM / 2.0  # 17.0 мм
-        sign_x = 1.0 if dx > 0 else (-1.0 if dx < 0 else 0.0)
-        sign_y = 1.0 if dy > 0 else (-1.0 if dy < 0 else 0.0)
-
-        # Анализируем длинную и короткую сторону хода коня
-        if abs(dx) < abs(dy):
-            # Ход на 1 вертикаль и 2 горизонтали (например, b1 -> c3)
-            # Точка 1: выход на вертикальный шов между начальной и конечной вертикалью
-            w1_x = x1 + sign_x * half_sq
-            w1_y = y1
-
-            # Точка 2: проезд по вертикальному шву до уровня целевой горизонтали
-            w2_x = w1_x
-            w2_y = y2
-        else:
-            # Ход на 2 вертикали и 1 горизонталь (например, c3 -> e4)
-            # Точка 1: выход на горизонтальный шов между начальной и конечной горизонталью
-            w1_x = x1
-            w1_y = y1 + sign_y * half_sq
-
-            # Точка 2: проезд по горизонтальному шву до уровня целевой вертикали
-            w2_x = x2
-            w2_y = w1_y
-
-        # Выполняем 3 отрезка перемещения
-        self.move_to_coords(w1_x, w1_y, self.speed_piece)
-        self.move_to_coords(w2_x, w2_y, self.speed_piece)
-        self.move_to_coords(x2, y2, self.speed_piece)
-
-        self.drop_piece()
+        source = square_to_xy(from_sq)
+        self.transfer_between_coords(source, knight_waypoints(source, square_to_xy(to_sq)))
 
     def transfer_piece(self, from_sq: str, to_sq: str, is_knight: bool = False):
         """

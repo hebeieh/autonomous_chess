@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Партия с ботом · Автономные шахматы</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='game.css') }}">
+    <script src="{{ url_for('static', filename='game.js') }}" defer></script>
+</head>
+<body data-simulation="{{ 'true' if simulation else 'false' }}">
+    <main class="game-shell">
+        <header class="game-header">
+            <div>
+                <a class="wordmark" href="{{ url_for('index') }}">Автономные шахматы</a>
+                <h1>Партия с ботом</h1>
+            </div>
+            <a class="diagnostics" href="{{ url_for('index') }}">Диагностика оборудования ↗</a>
+        </header>
+
+        <div class="game-layout">
+            <section class="board" aria-label="Шахматная доска">
+                {% for rank in ranks %}
+                {% set row = loop.index0 %}
+                    {% for file in files %}
+                    <button type="button" class="square {{ 'dark' if (row + loop.index0) % 2 else 'light' }}"
+                            data-square="{{ file }}{{ rank }}" aria-label="{{ file }}{{ rank }}">
+                        <span class="piece" aria-hidden="true"></span>
+                        {% if loop.first %}<span class="rank" aria-hidden="true">{{ rank }}</span>{% endif %}
+                        {% if rank == '1' %}<span class="file" aria-hidden="true">{{ file }}</span>{% endif %}
+                    </button>
+                    {% endfor %}
+                {% endfor %}
+            </section>
+
+            <aside class="game-panel">
+                <div class="game-status">
+                    <p class="mode">{{ 'Эмуляция' if simulation else 'Физическая доска' }} <span>·</span> Вы играете белыми</p>
+                    <p id="game-message" role="status">{{ 'Выберите уровень бота.' if simulation else 'Расставьте фигуры в начальной позиции и выберите уровень бота.' }}</p>
+                    <p id="game-error" role="alert" hidden></p>
+                </div>
+
+                <form id="start-form">
+                    <label for="difficulty">Уровень бота</label>
+                    <select id="difficulty" name="difficulty">
+                        <option value="easy">Лёгкий</option>
+                        <option value="medium" selected>Средний</option>
+                        <option value="hard">Сложный</option>
+                    </select>
+                    <button class="action primary" type="submit">Начать партию</button>
+                </form>
+
+                <div id="turn-actions" hidden>
+                    <label id="promotion-label" for="promotion" hidden>Превращение пешки</label>
+                    <select id="promotion" hidden>
+                        <option value="q">Ферзь</option>
+                        <option value="r">Ладья</option>
+                        <option value="b">Слон</option>
+                        <option value="n">Конь</option>
+                    </select>
+                    <button id="confirm" class="action primary" type="button" hidden>Подтвердить</button>
+                    <button id="end" class="action secondary" type="button">Завершить партию</button>
+                </div>
+
+                <div class="game-history">
+                    <h2>Ходы</h2>
+                    <ol id="move-history"></ol>
+                    <p id="empty-history">Пока ходов нет</p>
+                </div>
+            </aside>
+        </div>
+    </main>
+</body>
+</html>
