@@ -3,13 +3,12 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("PIL")
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from src.spi_touchscreen import (
     CALIBRATION_POINTS, DC_GPIO, HEIGHT, WIDTH, ST7789Display,
     TouchCalibration, XPT2046Touch, rgb565,
 )
-from tft_panel import GamePanel
 
 
 def test_display_commands_write_a_full_big_endian_rgb565_frame(monkeypatch):
@@ -75,37 +74,57 @@ def test_pressure_polling_emits_one_touch_on_release():
     assert [touch.tap() for _ in readings] == [None, None, None, (1202, 3099), None]
 
 
-def test_panel_chooses_difficulty_and_confirms_physical_prompts():
-    calls = []
+def test_panel_shows_qr_then_server_messages_and_returns_to_qr(monkeypatch):
+    pytest.importorskip("qrcode")
+    from tft_panel import GamePanel, dashboard_qr
+
+    url = "http://10.157.119.101:5000"
     replies = iter([
-        {"phase": "player_promotion", "revision": 6},
-        {"phase": "bot_capture", "revision": 7},
-        {"phase": "player", "revision": 8, "message": "Недопустимый ход."},
+        {"phase": "idle"},
+        {"phase": "player", "message": "Ваш ход. Сделайте ход на доске."},
+        {"phase": "player", "message": "Недопустимый ход."},
+        {"phase": "bot_capture", "message": "Уберите свою фигуру с клетки d5 и подтвердите."},
         {"phase": "idle"},
     ])
+    panel = GamePanel(SimpleNamespace(status=lambda: next(replies)), url)
+    qr = dashboard_qr(url)
+    left, top = (WIDTH - qr.width) // 2, 65 + (200 - qr.height) // 2
+    region = (left, top, left + qr.width, top + qr.height)
 
-    def request(action, data):
-        calls.append((action, data))
-        return next(replies)
+    labels = []
+    draw_text = ImageDraw.ImageDraw.text
 
-    panel = GamePanel(SimpleNamespace(request=request))
-    panel.update({"phase": "idle"})
-    panel.tap((100, 218))
-    assert panel.view["phase"] == "player_promotion"
-    panel.tap((36, 290))
-    assert len(calls) == 1
-    panel.tap((145, 227))  # Knight
-    panel.tap((36, 290))
-    panel.tap((36, 290))
-    assert panel.view["message"] == "Недопустимый ход."
-    assert panel.draw().size == (240, 320)
-    panel.tap((180, 290))
-    assert calls == [
-        ("/start", {"difficulty": "medium"}),
-        ("/advance", {"revision": 6, "phase": "player_promotion", "promotion": "n"}),
-        ("/advance", {"revision": 7, "phase": "bot_capture"}),
-        ("/end", {}),
-    ]
-    viewer = GamePanel(None, interactive=False)
-    viewer.update({"phase": "player"})
-    assert not viewer.controls()
+    def record_text(draw, position, text, **kwargs):
+        labels.append(text)
+        draw_text(draw, position, text, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record_text)
+    assert panel.draw().crop(region).tobytes() == qr.tobytes()
+    panel.poll()
+    idle = panel.draw()
+    assert "Начните партию в браузере" in labels
+    assert idle.crop(region).tobytes() == qr.tobytes()
+
+    for expected in ("Ваш ход", "Недопустимый ход.", "Взятие бота"):
+        labels.clear()
+        panel.poll()
+        active = panel.draw()
+        assert expected in labels
+        assert active.crop(region).tobytes() != qr.tobytes()
+
+    panel.poll()
+    assert panel.draw().tobytes() == idle.tobytes()
+
+
+def test_dashboard_url_uses_local_network_address_and_server_port(monkeypatch):
+    pytest.importorskip("qrcode")
+    from unittest.mock import MagicMock
+
+    from tft_panel import resolve_dashboard_url
+
+    route = MagicMock()
+    route.__enter__.return_value.getsockname.return_value = ("192.168.1.23", 1234)
+    monkeypatch.setattr("tft_panel.socket.socket", lambda *args: route)
+    assert resolve_dashboard_url("http://127.0.0.1:5000") == "http://192.168.1.23:5000"
+    assert resolve_dashboard_url("http://127.0.0.1:5001") == "http://192.168.1.23:5001"
+    assert resolve_dashboard_url("http://chess.local:5000/") == "http://chess.local:5000"

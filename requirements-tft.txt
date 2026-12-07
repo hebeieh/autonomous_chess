@@ -1,3 +1,4 @@
-# Optional Raspberry Pi SPI touchscreen client
+# Optional Raspberry Pi SPI display client
 Pillow>=9.2
 spidev>=3.6
+qrcode>=7.4
