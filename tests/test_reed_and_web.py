@@ -8,7 +8,7 @@ import sys
 import pytest
 from src.corexy_wave import MockWaveController
 from src.limit_switches import LimitSwitchController
-from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
+from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS, REG_GPIOA, REG_GPIOB
 from test_motors import CoreXYController
 from web_dashboard import create_app, state
 import config
@@ -57,6 +57,31 @@ def test_chess_files_and_ranks_structure():
     assert CHESS_FILES == ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
     assert len(CHESS_RANKS) == 8
     assert CHESS_RANKS == ['1', '2', '3', '4', '5', '6', '7', '8']
+
+
+def test_mcp23017_hardware_columns_run_from_h_to_a(monkeypatch):
+    class DiagonalBus:
+        row_mask = 0xFF
+
+        def write_byte_data(self, address, register, value):
+            assert register == REG_GPIOA
+            self.row_mask = value
+
+        def read_byte_data(self, address, register):
+            assert register == REG_GPIOB
+            # При активном GPA0 замкнут GPB0, при GPA1 замкнут GPB1 и т. д.
+            return self.row_mask
+
+    bus = DiagonalBus()
+
+    def init_bus(matrix):
+        matrix.bus = bus
+
+    monkeypatch.setattr(MCP23017ReedMatrix, "_init_hardware", init_bus)
+    matrix = MCP23017ReedMatrix()
+
+    assert matrix.get_active_squares() == ["h1", "g2", "f3", "e4", "d5", "c6", "b7", "a8"]
+    assert bus.row_mask == 0xFF
 
 
 # ==============================================================================
