@@ -1,0 +1,3 @@
+# Optional Raspberry Pi SPI touchscreen client
+Pillow>=9.2
+spidev>=3.6
