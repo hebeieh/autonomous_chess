@@ -17,12 +17,16 @@ import threading
 import time
 from typing import Dict, List, Optional, Set
 
+import chess
 from flask import Flask, Response, jsonify, render_template, request
 
 import config
 from src.corexy_wave import BaseWaveController, MockWaveController, create_wave_controller
 from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
+from src.piece_mover import PieceMover
+from src.web_bot import DIFFICULTIES
+from src.web_game import GameActionError, WebChessGame
 
 
 # Отключаем лишний шум логов Werkzeug
@@ -42,6 +46,9 @@ class DashboardState:
         self.dry_run: bool = False
         
         self.lock = threading.Lock()
+        self.matrix_lock = threading.Lock()
+        self.game: Optional[WebChessGame] = None
+        self.game_simulation = False
         self.active_squares: List[str] = []
         self.active_set: Set[str] = set()
         self.limit_states: Dict[str, bool] = {"x": False, "y": False}
@@ -64,6 +71,11 @@ class DashboardState:
 state = DashboardState()
 
 
+def read_matrix():
+    with state.matrix_lock:
+        return state.matrix.get_active_squares()
+
+
 def background_matrix_scanner(poll_interval: float = 0.05):
     """Фоновый поток непрерывного сканирования матрицы герконов."""
     count_cycles = 0
@@ -73,7 +85,7 @@ def background_matrix_scanner(poll_interval: float = 0.05):
         t0 = time.time()
         try:
             if state.matrix:
-                raw_active = state.matrix.get_active_squares()
+                raw_active = read_matrix()
                 raw_limits = state.limit_switches.get_states() if state.limit_switches else {"x": False, "y": False}
                 with state.lock:
                     new_set = set(raw_active)
@@ -107,6 +119,103 @@ def index():
         mock_mcp=state.mock_mcp,
         dry_run=state.dry_run
     )
+
+
+@app.route("/game")
+def game_page():
+    return render_template("game.html", files=CHESS_FILES, ranks=reversed(CHESS_RANKS),
+                           simulation=state.game_simulation)
+
+
+@app.get("/api/game")
+def game_status():
+    with state.lock:
+        return jsonify(state.game.view if state.game else {"phase": "idle"})
+
+
+def run_game_action(game, phase, data):
+    controller = game.mover.controller
+    try:
+        game.advance(phase, data)
+    except GameActionError as exc:
+        game.publish(phase, str(exc))
+    except Exception as exc:
+        app.logger.exception("Web game action failed")
+        if not game.simulation:
+            try:
+                try:
+                    controller.set_electromagnet(False)
+                finally:
+                    controller.disable_motors()
+            except Exception:
+                app.logger.exception("Failed to power down game hardware")
+        with state.lock:
+            state.position_known = False
+        game.publish("fault", f"Партия остановлена. {exc} Восстановите расстановку и начните новую партию.")
+    finally:
+        with state.lock:
+            state.x_mm, state.y_mm = controller.current_x, controller.current_y
+            state.motors_enabled = controller.motors_enabled
+            state.magnet_active = controller.magnet_active
+            if not game.simulation and phase == "setup" and game.view["phase"] == "player":
+                state.position_known = True
+
+
+def start_game_action(game, phase, data):
+    game.publish("busy", "Проверка доски.")
+    game.worker = threading.Thread(target=run_game_action, args=(game, phase, data), daemon=True)
+    game.worker.start()
+    return jsonify(game.view), 202
+
+
+@app.post("/api/game/start")
+def game_start():
+    data = request.get_json(silent=True)
+    difficulty = data.get("difficulty") if isinstance(data, dict) else None
+    if difficulty not in DIFFICULTIES:
+        return jsonify(message="Выберите уровень сложности."), 400
+    with state.lock:
+        if state.homing_in_progress or (state.game and state.game.worker.is_alive()):
+            return jsonify(message="Дождитесь окончания текущего действия."), 409
+        controller = state.wave_controller
+        if controller is None or state.matrix is None or (
+            not state.game_simulation and (
+                state.dry_run or state.mock_mcp or state.limit_switches is None or state.limit_switches.dry_run
+            )
+        ):
+            return jsonify(message="Для игры нужны моторы, концевики и матрица герконов. "
+                                   "Для эмуляции запустите с --mock-mcp --dry-run."), 503
+
+        def read_squares():
+            return {chess.parse_square(square) for square in read_matrix()}
+
+        read_board = None if state.game_simulation else read_squares
+        state.game = WebChessGame(difficulty, PieceMover(controller), read_board)
+        return start_game_action(state.game, "setup", {})
+
+
+@app.post("/api/game/advance")
+def game_advance():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or any(not isinstance(data.get(key, ""), str) for key in ("move", "promotion")):
+        return jsonify(message="Некорректные данные хода."), 400
+    with state.lock:
+        game = state.game
+        if game is None or game.worker.is_alive():
+            return jsonify(message="Действие сейчас недоступно."), 409
+        phase = game.view["phase"]
+        if phase in ("busy", "over", "fault") or data.get("revision") != game.view["revision"]:
+            return jsonify(message="Состояние партии изменилось."), 409
+        return start_game_action(game, phase, data)
+
+
+@app.post("/api/game/end")
+def game_end():
+    with state.lock:
+        if state.game and state.game.worker.is_alive():
+            return jsonify(message="Дождитесь окончания текущего действия."), 409
+        state.game = None
+        return jsonify(phase="idle")
 
 
 @app.route("/api/status")
@@ -213,6 +322,8 @@ def api_jog():
     speed = float(data.get("speed", default_spd))
 
     with state.lock:
+        if state.game:
+            return jsonify(status="error", message="Завершите партию для ручного управления."), 409
         if state.homing_in_progress:
             return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
         if not state.position_known:
@@ -250,6 +361,8 @@ def api_jog():
 def api_homing():
     """Запуск поиска нуля по концевикам X/Y."""
     with state.lock:
+        if state.game:
+            return jsonify(status="error", message="Завершите партию для ручного управления."), 409
         if state.homing_in_progress:
             return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
 
@@ -298,6 +411,8 @@ def api_motor_power():
     """Включение/выключение питания обмоток шаговых двигателей."""
     data = request.get_json(silent=True) or {}
     with state.lock:
+        if state.game:
+            return jsonify(status="error", message="Завершите партию для ручного управления."), 409
         if state.homing_in_progress:
             return jsonify({"status": "error", "message": "Выполняется поиск нуля."}), 409
 
@@ -327,6 +442,8 @@ def api_magnet():
     """Включение/выключение электромагнита захвата фигур."""
     data = request.get_json(silent=True) or {}
     with state.lock:
+        if state.game:
+            return jsonify(status="error", message="Завершите партию для ручного управления."), 409
         target_state = data.get("state")
         if target_state is None:
             target_state = not state.magnet_active
@@ -408,6 +525,7 @@ def api_mock_reset():
 def create_app(mock_mcp: bool = False, dry_run: bool = False):
     """Инициализация приложения и оборудования."""
     state.mock_mcp = mock_mcp
+    state.game_simulation = mock_mcp and dry_run
 
     # Инициализация матрицы MCP23017
     try:
@@ -458,6 +576,7 @@ def main():
     print("  АВТОНОМНЫЕ ШАХМАТЫ: ВЕБ-ПАНЕЛЬ ТЕСТИРОВАНИЯ МАТРИЦЫ И DRV8825")
     print("=" * 65)
     print(f"  Веб-интерфейс запущен на:  http://localhost:{args.port}")
+    print(f"  Партия с ботом:            http://localhost:{args.port}/game")
     print(f"  В локальной сети:           http://0.0.0.0:{args.port} (или IP Raspberry Pi)")
     print(f"  Матрица MCP23017:           {'ЭМУЛЯЦИЯ' if state.mock_mcp else 'АППАРАТНАЯ (I2C-1, 0x20)'}")
     print(f"  Драйверы DRV8825:           {'ЭМУЛЯЦИЯ' if state.dry_run else 'АППАРАТНЫЕ (pigpio DMA)'}")
@@ -470,8 +589,11 @@ def main():
         print("\nОстановка сервера...")
     finally:
         state.running = False
+        if state.game:
+            state.game.worker.join()
         if state.matrix:
-            state.matrix.close()
+            with state.matrix_lock:
+                state.matrix.close()
         if state.wave_controller:
             state.wave_controller.cleanup()
 
