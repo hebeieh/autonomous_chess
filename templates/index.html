@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Autonomous Chess — Тестирование герконов и TMC2209</title>
+    <title>Autonomous Chess — Тестирование герконов, концевиков и DRV8825</title>
     <link rel="stylesheet" href="/static/style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
                 <div class="chess-icon">♚</div>
                 <div>
                     <h1>Autonomous Chess Dashboard</h1>
-                    <p class="subtitle">Тестирование матрицы 64 герконов (MCP23017) и приводов TMC2209</p>
+                    <p class="subtitle">Тестирование матрицы 64 герконов (MCP23017), концевиков V-156-1C25 и DRV8825</p>
                 </div>
             </div>
             <div class="status-badges">
@@ -28,8 +28,8 @@
                 </div>
                 <div class="badge" id="badge-drivers">
                     <span class="status-dot green"></span>
-                    <span class="badge-label">TMC2209:</span>
-                    <span class="badge-value" id="driver-status-text">{{ 'Эмуляция (Dry-run)' if dry_run else 'pigpio UART' }}</span>
+                    <span class="badge-label">DRV8825:</span>
+                    <span class="badge-value" id="driver-status-text">{{ 'Эмуляция (Dry-run)' if dry_run else 'pigpio DMA' }}</span>
                 </div>
                 <div class="badge" id="badge-hz">
                     <span class="badge-label">Опрос:</span>
@@ -156,7 +156,7 @@
                 <!-- Джойстик ручного перемещения -->
                 <div class="card jog-card">
                     <div class="card-title">
-                        <h2>Управление приводами TMC2209</h2>
+                        <h2>Управление приводами DRV8825</h2>
                     </div>
 
                     <!-- Выбор шага -->
@@ -178,7 +178,7 @@
                             <button class="btn btn-jog" data-dx="1" data-dy="1" title="Вверх-Вправо (E)">↗<span class="kbd">E</span></button>
 
                             <button class="btn btn-jog" data-dx="-1" data-dy="0" title="Влево (A)">←<span class="kbd">A</span></button>
-                            <button class="btn btn-jog-center" id="btn-homing" title="StallGuard Homing (H)">🎯<span class="kbd">H</span></button>
+                            <button class="btn btn-jog-center" id="btn-homing" title="Поиск нуля по концевикам V-156-1C25 (H)">🎯<span class="kbd">H</span></button>
                             <button class="btn btn-jog" data-dx="1" data-dy="0" title="Вправо (D)">→<span class="kbd">D</span></button>
 
                             <button class="btn btn-jog" data-dx="-1" data-dy="-1" title="Вниз-Влево (Z)">↙<span class="kbd">Z</span></button>

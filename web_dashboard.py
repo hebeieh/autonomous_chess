@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Веб-интерфейс реального времени для тестирования матрицы 64 герконов (MCP23017)
-и драйверов шаговых двигателей TMC2209.
+Веб-интерфейс реального времени для тестирования матрицы 64 герконов (MCP23017),
+концевых выключателей V-156-1C25 и драйверов шаговых двигателей DRV8825.
 
 Запуск:
     python3 web_dashboard.py                      # Аппаратный режим на Raspberry Pi
@@ -23,7 +23,6 @@ import config
 from src.corexy_wave import BaseWaveController, MockWaveController, create_wave_controller
 from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
-from src.tmc2209_driver import TMC2209UART, SensorlessHomingHelper
 
 
 # Отключаем лишний шум логов Werkzeug
@@ -37,7 +36,6 @@ class DashboardState:
     def __init__(self):
         self.matrix: Optional[MCP23017ReedMatrix] = None
         self.wave_controller: Optional[BaseWaveController] = None
-        self.homing_helper: Optional[SensorlessHomingHelper] = None
         self.limit_switches: Optional[LimitSwitchController] = None
         
         self.mock_mcp: bool = False
@@ -411,14 +409,12 @@ def create_app(mock_mcp: bool = False, dry_run: bool = False):
     # Инициализация контроллера CoreXY
     state.wave_controller = create_wave_controller(dry_run=dry_run)
 
-    # Инициализация помощника StallGuard Homing (без UART) и механических концевиков
-    pi_handle = getattr(state.wave_controller, "pi", None)
-    if pi_handle is not None:
-        state.homing_helper = SensorlessHomingHelper(pi_handle, dry_run=dry_run, use_uart=False)
-        state.limit_switches = LimitSwitchController(pi=pi_handle, dry_run=dry_run)
+    # Инициализация механических концевиков V-156-1C25 (GPIO 16 / GPIO 26)
+    if state.wave_controller.limit_switches is not None:
+        state.limit_switches = state.wave_controller.limit_switches
     else:
-        state.homing_helper = SensorlessHomingHelper(None, dry_run=True, use_uart=False)
-        state.limit_switches = LimitSwitchController(pi=None, dry_run=True)
+        pi_handle = getattr(state.wave_controller, "pi", None)
+        state.limit_switches = LimitSwitchController(pi=pi_handle, dry_run=dry_run or pi_handle is None)
 
     # Запуск фонового потока опроса матрицы
     scanner_thread = threading.Thread(target=background_matrix_scanner, daemon=True)
@@ -428,7 +424,7 @@ def create_app(mock_mcp: bool = False, dry_run: bool = False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Веб-дашборд тестирования герконовой матрицы и приводов TMC2209")
+    parser = argparse.ArgumentParser(description="Веб-дашборд тестирования герконовой матрицы, концевиков и DRV8825")
     parser.add_argument("--mock-mcp", action="store_true", help="Эмуляция матрицы MCP23017 без физического чипа I2C")
     parser.add_argument("--dry-run", action="store_true", help="Эмуляция моторов без физического подключения pigpio")
     parser.add_argument("--host", default="0.0.0.0", help="Хост для запуска (по умолчанию 0.0.0.0)")
@@ -438,12 +434,13 @@ def main():
     app_instance = create_app(mock_mcp=args.mock_mcp, dry_run=args.dry_run)
 
     print("\n" + "=" * 65)
-    print("  АВТОНОМНЫЕ ШАХМАТЫ: ВЕБ-ПАНЕЛЬ ТЕСТИРОВАНИЯ МАТРИЦЫ И TMC2209")
+    print("  АВТОНОМНЫЕ ШАХМАТЫ: ВЕБ-ПАНЕЛЬ ТЕСТИРОВАНИЯ МАТРИЦЫ И DRV8825")
     print("=" * 65)
     print(f"  Веб-интерфейс запущен на:  http://localhost:{args.port}")
     print(f"  В локальной сети:           http://0.0.0.0:{args.port} (или IP Raspberry Pi)")
     print(f"  Матрица MCP23017:           {'ЭМУЛЯЦИЯ' if state.mock_mcp else 'АППАРАТНАЯ (I2C-1, 0x20)'}")
-    print(f"  Драйверы TMC2209:           {'ЭМУЛЯЦИЯ' if state.dry_run else 'АППАРАТНЫЕ (pigpio DMA)'}")
+    print(f"  Драйверы DRV8825:           {'ЭМУЛЯЦИЯ' if state.dry_run else 'АППАРАТНЫЕ (pigpio DMA)'}")
+    print(f"  Концевики V-156-1C25:       GPIO {config.LIMIT_SWITCH_X_PIN} (X), GPIO {config.LIMIT_SWITCH_Y_PIN} (Y)")
     print("=" * 65 + "\n")
 
     try:

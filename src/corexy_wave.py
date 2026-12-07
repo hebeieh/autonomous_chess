@@ -27,6 +27,7 @@ except ImportError:
     PI_INPUT = 0
 
 import config
+from src.limit_switches import LimitSwitchController
 
 
 # Максимальное количество шагов в одном чанке волны pigpio
@@ -42,6 +43,20 @@ class BaseWaveController:
         self.current_y = 0.0
         self.magnet_active = False
         self.motors_enabled = False
+        self.limit_switches: Optional[LimitSwitchController] = None
+        self.limit_guard_enabled = True
+
+    def _is_blocked_by_limit(self, dx_mm: float, dy_mm: float) -> bool:
+        """Защита от дальнейшего наезда на сработавший концевик (отъезд в + разрешен)."""
+        if not self.limit_guard_enabled or self.limit_switches is None:
+            return False
+        if dx_mm < 0 and self.limit_switches.is_x_triggered():
+            print("[LIMIT GUARD] Ход -X заблокирован: нажат концевик X=0!")
+            return True
+        if dy_mm < 0 and self.limit_switches.is_y_triggered():
+            print("[LIMIT GUARD] Ход -Y заблокирован: нажат концевик Y=0!")
+            return True
+        return False
 
     def enable_motors(self):
         raise NotImplementedError
@@ -64,15 +79,16 @@ class MockWaveController(BaseWaveController):
 
     def __init__(self):
         super().__init__()
-        print("[MOCK-WAVE] Инициализирован эмулятор аппаратных волн CoreXY")
+        self.limit_switches = LimitSwitchController(pi=None, dry_run=True)
+        print("[MOCK-WAVE] Инициализирован эмулятор аппаратных волн CoreXY (DRV8825)")
 
     def enable_motors(self):
         self.motors_enabled = True
-        print("[MOCK-WAVE] Драйверы моторов ВКЛЮЧЕНЫ (обмотки под током)")
+        print("[MOCK-WAVE] Драйверы DRV8825 ВКЛЮЧЕНЫ (обмотки под током)")
 
     def disable_motors(self):
         self.motors_enabled = False
-        print("[MOCK-WAVE] Драйверы моторов ОТКЛЮЧЕНЫ (обмотки обесточены)")
+        print("[MOCK-WAVE] Драйверы DRV8825 ОТКЛЮЧЕНЫ (обмотки обесточены)")
 
     def set_electromagnet(self, state: bool):
         self.magnet_active = state
@@ -81,6 +97,8 @@ class MockWaveController(BaseWaveController):
         time.sleep(0.05)  # Небольшая задержка эмуляции намагничивания
 
     def move_cartesian(self, dx_mm: float, dy_mm: float, speed_mm_s: float):
+        if self._is_blocked_by_limit(dx_mm, dy_mm):
+            return
         self.current_x += dx_mm
         self.current_y += dy_mm
         dist = math.hypot(dx_mm, dy_mm)
@@ -120,6 +138,7 @@ class PigpioWaveController(BaseWaveController):
         self.step_mask_right = 1 << config.MOTOR_RIGHT.step_pin
 
         self._setup_gpio()
+        self.limit_switches = LimitSwitchController(pi=self.pi, dry_run=False)
 
     def _setup_gpio(self):
         # Настройка выходов моторов
@@ -140,15 +159,14 @@ class PigpioWaveController(BaseWaveController):
         self.disable_motors()
 
     def enable_motors(self):
-        active = getattr(config, "TMC2209_ENABLE_ACTIVE_STATE", config.DRV8825_ENABLE_ACTIVE_STATE)
+        active = config.DRV8825_ENABLE_ACTIVE_STATE
         self.pi.write(config.MOTOR_LEFT.enable_pin, active)
         self.pi.write(config.MOTOR_RIGHT.enable_pin, active)
         self.motors_enabled = True
         time.sleep(0.02)
 
     def disable_motors(self):
-        active = getattr(config, "TMC2209_ENABLE_ACTIVE_STATE", config.DRV8825_ENABLE_ACTIVE_STATE)
-        disabled = 1 if active == 0 else 0
+        disabled = 1 if config.DRV8825_ENABLE_ACTIVE_STATE == 0 else 0
         self.pi.write(config.MOTOR_LEFT.enable_pin, disabled)
         self.pi.write(config.MOTOR_RIGHT.enable_pin, disabled)
         self.motors_enabled = False
@@ -164,6 +182,8 @@ class PigpioWaveController(BaseWaveController):
         Перемещение каретки на вектор (dx_mm, dy_mm) со скоростью speed_mm_s
         с помощью аппаратных волн pigpio.
         """
+        if self._is_blocked_by_limit(dx_mm, dy_mm):
+            return
         da_mm = dx_mm + dy_mm
         db_mm = dx_mm - dy_mm
 

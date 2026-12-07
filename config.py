@@ -1,6 +1,8 @@
 """
 Файл конфигурации аппаратной части и параметров поля автономной шахматной доски.
-Обновлен для драйверов TMC2209 (UART + StallGuard DIAG) и расширителя MCP23017 (I2C + INT).
+Драйверы шаговых двигателей: DRV8825 (1/16 микрошаг).
+Концевые выключатели: 2x V-156-1C25 (X=0, Y=0).
+Матрица герконов: MCP23017 (I2C 0x20).
 """
 
 from dataclasses import dataclass
@@ -8,23 +10,12 @@ from typing import Optional
 
 
 @dataclass
-class StepperDriverConfig:
-    """Конфигурация шагового привода и драйвера TMC2209."""
+class StepperPinConfig:
+    """Конфигурация пинов шагового привода DRV8825."""
     step_pin: int
     dir_pin: int
     enable_pin: int
-    diag_pin: Optional[int] = None       # Пин DIAG (StallGuard4 sensorless homing)
-    uart_pin: Optional[int] = None       # Пин программного UART (PDN_UART)
-    uart_baudrate: int = 115200          # Скорость UART обмена
-    current_ma: int = 800                # RMS рабочий ток двигателя в мА (NEMA 17 17HS4023)
-    hold_current_percent: int = 50       # Ток удержания в % от рабочего
-    stealthchop: bool = True             # Бесшумный режим StealthChop2 (True) или SpreadCycle (False)
-    stallguard_threshold: int = 64       # Порог срабатывания StallGuard4 SGTHRS (0..255)
     invert_dir: bool = False
-
-
-# Для обратной совместимости со старыми модулями
-StepperPinConfig = StepperDriverConfig
 
 
 # ==========================================
@@ -33,44 +24,29 @@ StepperPinConfig = StepperDriverConfig
 
 # Левый шаговый мотор (Left / Motor A / X-диагональ)
 # Расположен в нижнем левом углу стола
-MOTOR_LEFT = StepperDriverConfig(
-    step_pin=17,    # Pin 11: STEP Yellow
+MOTOR_LEFT = StepperPinConfig(
+    step_pin=17,    # Pin 11: STEP Purple
     dir_pin=27,     # Pin 13: DIR Blue
-    enable_pin=22,  # Pin 15: ENABLE Green
-    diag_pin=4,     # Pin 7:  DIAG (StallGuard4) Black
-    uart_pin=14,    # Pin 8:  PDN_UART (Software UART) Red
-    uart_baudrate=115200,
-    current_ma=800,
-    hold_current_percent=50,
-    stealthchop=True,
-    stallguard_threshold=64,
+    enable_pin=22,  # Pin 15: ENABLE Gray
     invert_dir=False,
 )
 
 # Правый шаговый мотор (Right / Motor B / Y-диагональ)
 # Расположен в нижнем правом углу стола
-MOTOR_RIGHT = StepperDriverConfig(
-    step_pin=23,    # Pin 16: STEP Yellow
+MOTOR_RIGHT = StepperPinConfig(
+    step_pin=23,    # Pin 16: STEP Purple
     dir_pin=24,     # Pin 18: DIR Blue
-    enable_pin=25,  # Pin 22: ENABLE Green
-    diag_pin=5,     # Pin 29: DIAG (StallGuard4) Black
-    uart_pin=15,    # Pin 10: PDN_UART (Software UART) Red
-    uart_baudrate=115200,
-    current_ma=800,
-    hold_current_percent=50,
-    stealthchop=True,
-    stallguard_threshold=64,
+    enable_pin=25,  # Pin 22: ENABLE Gray
     invert_dir=False,
 )
 
 # Управление затвором транзистора IRLZ44N для электромагнита
 ELECTROMAGNET_PIN = 18  # Pin 12: PWM0 / GPIO
 
-# Логика работы пина Enable для TMC2209 / DRV8825:
+# Логика работы пина Enable для DRV8825:
 # 0 (LOW) = драйвер включен (мотор под током)
 # 1 (HIGH) = драйвер выключен (обмотки обесточены)
-TMC2209_ENABLE_ACTIVE_STATE = 0
-DRV8825_ENABLE_ACTIVE_STATE = 0  # Алиас для обратной совместимости
+DRV8825_ENABLE_ACTIVE_STATE = 0
 
 # Механические концевые выключатели V-156-1C25 (X=0, Y=0)
 # Схема подключения (NO + внутренняя подтяжка PULL_UP):
@@ -111,7 +87,7 @@ MCP23017 = MCP23017Config()
 # Шаговые двигатели NEMA 17 (1.8° на шаг -> 200 шагов/оборот)
 STEPS_PER_REV = 200
 
-# Микрошаг драйверов TMC2209 (аппаратный микрошаг 1/16 с интерполяцией StealthChop2 до 1/256)
+# Микрошаг драйверов DRV8825 (M0=LOW, M1=LOW, M2=HIGH -> 1/16)
 MICROSTEPPING = 16
 
 # Шкив GT2: 20 зубьев, шаг зуба 2.0 мм -> 40.0 мм за один полный оборот
@@ -126,7 +102,7 @@ STEPS_PER_MM = (STEPS_PER_REV * MICROSTEPPING) / MM_PER_REV  # 80.0
 # Скорость перемещения по умолчанию для тестовых режимов (мм/с)
 DEFAULT_TEST_SPEED_MM_S = 25.0
 
-# Минимальная ширина импульса STEP в микросекундах (DRV8825 требует мин. 1.9 мкс, TMC2209 мин. 0.1 мкс)
+# Минимальная ширина импульса STEP в микросекундах (DRV8825 требует мин. 1.9 мкс)
 STEP_PULSE_DURATION_US = 5
 
 

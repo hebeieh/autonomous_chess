@@ -214,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnHoming) {
         btnHoming.addEventListener("click", async () => {
             try {
-                showAlert("Запуск StallGuard Sensorless Homing...");
+                showAlert("Запуск поиска нуля по концевикам V-156-1C25...");
                 const res = await sendPost("/api/motor/homing");
                 showAlert(res.message || "Homing успешно завершен!");
             } catch (e) {}
