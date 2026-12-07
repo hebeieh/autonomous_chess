@@ -364,7 +364,8 @@ def game_advance():
         if game is None or game.worker.is_alive():
             return jsonify(message="Действие сейчас недоступно."), 409
         phase = game.view["phase"]
-        if phase in ("busy", "over", "fault") or data.get("revision") != game.view["revision"]:
+        if (phase in ("busy", "over", "fault") or data.get("revision") != game.view["revision"]
+                or data.get("phase", phase) != phase):
             return jsonify(message="Состояние партии изменилось."), 409
         return start_game_action(game, phase, data)
 
