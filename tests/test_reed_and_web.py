@@ -1,15 +1,15 @@
 """
-Тесты драйвера матрицы MCP23017, драйвера TMC2209 и веб-интерфейса Flask.
+Тесты драйвера матрицы MCP23017, концевых выключателей V-156-1C25, DRV8825 и веб-интерфейса Flask.
 """
 
 import json
+import subprocess
+import sys
 import pytest
 from src.corexy_wave import MockWaveController
 from src.limit_switches import LimitSwitchController
 from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
-from src.tmc2209_driver import calc_crc, SensorlessHomingHelper, TMC2209Manager
 from test_motors import CoreXYController
-from test_tmc2209 import TMC2209CLITester
 from web_dashboard import create_app, state
 import config
 
@@ -58,78 +58,42 @@ def test_chess_files_and_ranks_structure():
 
 
 # ==============================================================================
-# 2. Тесты TMC2209 (CRC8 и Homing)
+# 2. Тесты защиты по концевикам в MockWaveController и src/main.py
 # ==============================================================================
-def test_tmc2209_crc_calculation():
-    # Проверка CRC8 на базовых тестовых байтах
-    # Полином TMC: x^8 + x^2 + x^1 + x^0
-    data = bytes([0x05, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00])
-    crc = calc_crc(data)
-    assert isinstance(crc, int)
-    assert 0 <= crc <= 255
+def test_wave_controller_limit_guard_blocks_negative_only():
+    ctrl = MockWaveController()
+    ctrl.current_x = 10.0
+    ctrl.current_y = 10.0
+
+    # Имитация сработавшего концевика X=0
+    ctrl.limit_switches.set_mock_state("x", True)
+    ctrl.move_cartesian(-5.0, 0.0, 20.0)
+    assert ctrl.current_x == 10.0  # Блокировано
+
+    # Положительный отъезд (в сторону от концевика) разрешен
+    ctrl.move_cartesian(5.0, 0.0, 20.0)
+    assert ctrl.current_x == 15.0
 
 
-def test_tmc2209_homing_helper_dry_run():
-    helper = SensorlessHomingHelper(pi=None, dry_run=True)
-    assert helper.use_uart is False
-    assert helper.manager.left_uart is None
-    assert helper.manager.right_uart is None
-    res_x = helper.home_axis("X")
-    assert res_x is True
-    res_y = helper.home_axis("Y")
-    assert res_y is True
+def test_main_dry_run_auto_homing_and_skip_home():
+    res_auto = subprocess.run(
+        [sys.executable, "src/main.py", "--dry-run", "--no-stockfish", "--max-moves", "2"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "[HOMING] Калибровка нуля (0, 0) по концевикам V-156-1C25" in res_auto.stdout
+    assert "[Homing] Ось X обнулена (0.0 мм)." in res_auto.stdout
+    assert "[Homing] Ось Y обнулена (0.0 мм)." in res_auto.stdout
 
-    with pytest.raises(ValueError):
-        helper.home_axis("Z")
-
-
-def test_tmc2209_manager_skips_uart_by_default():
-    class SpyPi:
-        def __init__(self):
-            self.modes = []
-            self.wave_calls = 0
-
-        def set_mode(self, pin, mode):
-            self.modes.append((pin, mode))
-
-        def wave_clear(self):
-            self.wave_calls += 1
-
-        def wave_add_serial(self, *args, **kwargs):
-            self.wave_calls += 1
-
-        def read(self, pin):
-            return 0
-
-    spy_pi = SpyPi()
-    mgr = TMC2209Manager(pi=spy_pi, dry_run=False)
-    assert mgr.use_uart is False
-    assert mgr.left_uart is None
-    assert mgr.right_uart is None
-    assert spy_pi.wave_calls == 0
-    touched_pins = {pin for pin, _ in spy_pi.modes}
-    assert config.MOTOR_LEFT.uart_pin not in touched_pins
-    assert config.MOTOR_RIGHT.uart_pin not in touched_pins
-
-
-def test_tmc2209_cli_tester_no_uart():
-    tester = TMC2209CLITester(dry_run=True)
-    assert tester.use_uart is False
-    assert tester.tmc_manager.left_uart is None
-    assert tester.tmc_manager.right_uart is None
-
-    # Тест переключения питания
-    assert tester.controller.motors_enabled is False
-    tester.toggle_power()
-    assert tester.controller.motors_enabled is True
-    tester.toggle_power()
-    assert tester.controller.motors_enabled is False
-
-    # Тест одиночного мотора (должен вернуть каретку в 0, 0)
-    tester.test_single_motor("left", distance_mm=20.0)
-    assert round(tester.controller.current_x, 2) == 0.0
-    assert round(tester.controller.current_y, 2) == 0.0
-    tester.controller.cleanup()
+    res_skip = subprocess.run(
+        [sys.executable, "src/main.py", "--dry-run", "--no-stockfish", "--max-moves", "2", "--skip-home"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Пропущен (--skip-home)" in res_skip.stdout
+    assert "[HOMING] Калибровка нуля" not in res_skip.stdout
 
 
 # ==============================================================================

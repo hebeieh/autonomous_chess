@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 import config
 from src.corexy_wave import create_wave_controller
+from src.limit_switches import LimitSwitchController
 from src.piece_mover import PieceMover
 from src.chess_game import ChessGameSimulation
 
@@ -68,6 +69,11 @@ def main():
         default=20.0,
         help='Скорость перемещения с включенным магнитом в мм/с (по умолчанию 20.0)'
     )
+    parser.add_argument(
+        '--skip-home',
+        action='store_true',
+        help='Пропустить автоматический поиск нуля по концевикам V-156-1C25 при старте'
+    )
 
     args = parser.parse_args()
 
@@ -76,17 +82,19 @@ def main():
     print("=" * 70)
     print(f"Параметры:")
     print(f" - Режим:             {'[ЭМУЛЯЦИЯ / DRY-RUN]' if args.dry_run else '[РЕАЛЬНОЕ ЖЕЛЕЗО / PIGPIO WAVES]'}")
+    print(f" - Драйверы:          DRV8825 (микрошаг 1/{config.MICROSTEPPING}, {config.STEPS_PER_MM} шагов/мм)")
+    print(f" - Поиск нуля:        {'Пропущен (--skip-home)' if args.skip_home else 'Авто по концевикам V-156-1C25 (GPIO 16/26)'}")
     print(f" - Скорость холостая: {args.speed_empty:.1f} мм/с")
     print(f" - Скорость буксира:  {args.speed_piece:.1f} мм/с")
-    print(f" - Разрешение шага:   {config.STEPS_PER_MM} шагов/мм (микрошаг 1/16, шкив 20T GT2)")
     print(f" - Макс. ходов:       {args.max_moves if args.max_moves > 0 else 'Без ограничений'}")
-    print("=" * 70)
-    print("ВАЖНО: Перед стартом убедитесь, что каретка вручную выставлена в (0,0)")
-    print("(верхний левый угол) и поле свободно для движения!")
     print("=" * 70 + "\n")
 
     # Инициализация аппаратного контроллера волн
     controller = create_wave_controller(dry_run=args.dry_run)
+    limit_switches = controller.limit_switches or LimitSwitchController(
+        pi=getattr(controller, "pi", None),
+        dry_run=args.dry_run
+    )
     mover = PieceMover(
         controller=controller,
         speed_empty_mm_s=args.speed_empty,
@@ -103,6 +111,11 @@ def main():
         # Включение драйверов моторов
         controller.enable_motors()
         time.sleep(0.3)
+
+        if not args.skip_home:
+            print("[HOMING] Калибровка нуля (0, 0) по концевикам V-156-1C25...")
+            if not limit_switches.home_all(controller):
+                raise RuntimeError("Не удалось выполнить поиск нуля по концевым выключателям X/Y!")
 
         print("[GAME] Начало партии. Начальная расстановка фигур:")
         game.print_board()

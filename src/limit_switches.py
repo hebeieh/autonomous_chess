@@ -152,11 +152,16 @@ class LimitSwitchController:
 
         print(f"[Homing] Старт поиска нуля по концевику оси {axis_norm.upper()}...")
 
-        # Временно отключаем программные лимиты (soft_limits), чтобы ехать в сторону -X/-Y
+        # Временно отключаем программные лимиты и защитный блокиратор, чтобы ехать в -X/-Y
         had_soft_limits = hasattr(controller, "soft_limits")
         prev_soft_limits = getattr(controller, "soft_limits", False)
         if had_soft_limits:
             controller.soft_limits = False
+
+        had_limit_guard = hasattr(controller, "limit_guard_enabled")
+        prev_limit_guard = getattr(controller, "limit_guard_enabled", True)
+        if had_limit_guard:
+            controller.limit_guard_enabled = False
 
         try:
             def move_delta(delta: float):
@@ -196,6 +201,8 @@ class LimitSwitchController:
         finally:
             if had_soft_limits:
                 controller.soft_limits = prev_soft_limits
+            if had_limit_guard:
+                controller.limit_guard_enabled = prev_limit_guard
 
     def home_all(self, controller, speed_mm_s: Optional[float] = None, backoff_mm: Optional[float] = None) -> bool:
         """Последовательный поиск нуля по осям X и Y."""
