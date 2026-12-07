@@ -3,7 +3,7 @@
 
 Матрица 8x8:
 - Port A (GPA0..GPA7): 8 строк (Row 0..7) — сконфигурированы как выходы (активный LOW).
-- Port B (GPB0..GPB7): 8 столбцов (Col 0..7) — сконфигурированы как входы с подтяжкой к 3.3V (GPPU).
+- Port B (GPB0..GPB7): столбцы H..A — входы с подтяжкой к 3.3V (GPPU).
 При замыкании геркона магнитом соответствующий столбец считывается как 0 (LOW).
 """
 
@@ -117,9 +117,9 @@ class MCP23017ReedMatrix:
 
             # 0 на входе означает, что геркон замкнут на землю через активную строку
             rank_str = CHESS_RANKS[row_idx]
-            for col_idx in range(8):
-                is_closed = ((col_val & (1 << col_idx)) == 0)
-                file_str = CHESS_FILES[col_idx]
+            for file_idx, file_str in enumerate(CHESS_FILES):
+                col_bit = 7 - file_idx  # GPB7 = A, GPB0 = H
+                is_closed = (col_val & (1 << col_bit)) == 0
                 square_name = f"{file_str}{rank_str}"
                 result[square_name] = is_closed
 
