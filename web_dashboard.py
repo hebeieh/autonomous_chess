@@ -29,7 +29,7 @@ from src.game_motion import (
     execute_knight_move, validate_knight_clearance,
 )
 from src.limit_switches import LimitSwitchController
-from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS
+from src.mcp23017_matrix import CHESS_FILES, CHESS_RANKS, MCP23017ReedMatrix, ReedDebouncer
 from src.piece_mover import PieceMover
 from src.web_bot import DIFFICULTIES
 from src.web_game import GameActionError, WebChessGame
@@ -45,6 +45,7 @@ KNIGHT_TEST_START = chess.square_name(KNIGHT_TEST_MOVE.from_square)
 KNIGHT_TEST_END = chess.square_name(KNIGHT_TEST_MOVE.to_square)
 KNIGHT_TEST_SETUP = frozenset((*KNIGHT_TEST_BLOCKERS, KNIGHT_TEST_START))
 KNIGHT_TEST_RESULT = frozenset((*KNIGHT_TEST_BLOCKERS, KNIGHT_TEST_END))
+REED_SCAN_INTERVAL_S = 0.05
 
 # Глобальное состояние
 class DashboardState:
@@ -96,10 +97,39 @@ def read_matrix():
         return state.matrix.get_active_squares()
 
 
-def background_matrix_scanner(poll_interval: float = 0.05):
+class UnstableReedRead(ValueError):
+    """Матрица не дала устойчивой расстановки для автоматического действия."""
+
+
+def read_stable_matrix():
+    required = max(1, config.MCP23017.debounce_scans)
+    previous = set(read_matrix())
+    if required == 1:
+        return previous
+
+    matches = 1
+    changing = set()
+    for _ in range(2 * required):
+        time.sleep(REED_SCAN_INTERVAL_S)
+        observed = set(read_matrix())
+        if observed == previous:
+            matches += 1
+            if matches >= required:
+                return observed
+        else:
+            changing.update(previous ^ observed)
+            matches = 1
+        previous = observed
+
+    squares = ", ".join(square.upper() for square in sorted(changing))
+    raise UnstableReedRead(f"Нестабильный сигнал герконов на клетках {squares}. Повторите проверку.")
+
+
+def background_matrix_scanner(poll_interval: float = REED_SCAN_INTERVAL_S):
     """Фоновый поток непрерывного сканирования матрицы герконов."""
     count_cycles = 0
     start_time = time.time()
+    debouncer = ReedDebouncer(config.MCP23017.debounce_scans)
     
     while state.running:
         t0 = time.time()
@@ -107,8 +137,8 @@ def background_matrix_scanner(poll_interval: float = 0.05):
             if state.matrix:
                 raw_active = read_matrix()
                 raw_limits = state.limit_switches.get_states() if state.limit_switches else {"x": False, "y": False}
+                new_set = set(raw_active) if state.mock_mcp else debouncer.update(raw_active)
                 with state.lock:
-                    new_set = set(raw_active)
                     if new_set != state.active_set:
                         state.active_set = new_set
                         state.active_squares = sorted(list(new_set))
@@ -122,6 +152,7 @@ def background_matrix_scanner(poll_interval: float = 0.05):
                         count_cycles = 0
                         start_time = time.time()
         except Exception as e:
+            debouncer.reset_pending()
             print(f"[Scanner] Ошибка опроса матрицы: {e}")
             time.sleep(0.5)
 
@@ -180,9 +211,11 @@ def run_knight_test(controller, clearance, simulation):
         occupied = {chess.parse_square(square) for square in KNIGHT_TEST_SETUP}
         execute_knight_move(mover, KNIGHT_TEST_MOVE, occupied, clearance)
         if not simulation:
-            mismatch = knight_test_mismatch(KNIGHT_TEST_RESULT, set(read_matrix()))
+            mismatch = knight_test_mismatch(KNIGHT_TEST_RESULT, read_stable_matrix())
             if mismatch:
                 result = {"phase": "mismatch", "message": "Датчики обнаружили расхождение после проверки. " + mismatch}
+    except UnstableReedRead as exc:
+        result = {"phase": "mismatch", "message": f"Ход выполнен. {exc} Проверьте расстановку визуально."}
     except Exception as exc:
         app.logger.exception("Knight movement test failed")
         try:
@@ -234,7 +267,9 @@ def knight_test_start():
 
         if not simulation:
             try:
-                observed = set(read_matrix())
+                observed = read_stable_matrix()
+            except UnstableReedRead as exc:
+                return jsonify(message=str(exc)), 409
             except Exception:
                 app.logger.exception("Knight test could not read the reed matrix")
                 return jsonify(message="Не удалось опросить матрицу герконов."), 503
@@ -309,7 +344,10 @@ def game_start():
                                    "Для эмуляции запустите с --mock-mcp --dry-run."), 503
 
         def read_squares():
-            return {chess.parse_square(square) for square in read_matrix()}
+            try:
+                return {chess.parse_square(square) for square in read_stable_matrix()}
+            except UnstableReedRead as exc:
+                raise GameActionError(str(exc)) from exc
 
         read_board = None if state.game_simulation else read_squares
         state.game = WebChessGame(difficulty, PieceMover(controller), read_board)

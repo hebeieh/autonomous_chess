@@ -75,6 +75,7 @@ class MCP23017Config:
     matrix_rows: int = 8                 # Port A (GPA0..GPA7) — строки 8x8 матрицы (выходы)
     matrix_cols: int = 8                 # Port B (GPB0..GPB7) — столбцы 8x8 матрицы (входы с pull-up)
     pullup_enabled: bool = True          # Включение внутренних подтягивающих резисторов (GPPU)
+    debounce_scans: int = 3              # Одинаковые измерения перед сменой состояния геркона
 
 
 MCP23017 = MCP23017Config()

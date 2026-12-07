@@ -8,7 +8,7 @@ import sys
 import pytest
 from src.corexy_wave import BaseWaveController, MockWaveController
 from src.limit_switches import LimitSwitchController
-from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS, REG_GPIOA, REG_GPIOB
+from src.mcp23017_matrix import MCP23017ReedMatrix, CHESS_FILES, CHESS_RANKS, REG_GPIOA, REG_GPIOB, ReedDebouncer
 from test_motors import CoreXYController
 from web_dashboard import create_app, state
 import config
@@ -82,6 +82,29 @@ def test_mcp23017_hardware_columns_run_from_h_to_a(monkeypatch):
 
     assert matrix.get_active_squares() == ["h1", "g2", "f3", "e4", "d5", "c6", "b7", "a8"]
     assert bus.row_mask == 0xFF
+
+
+def test_reed_debounce_filters_h5_while_accepting_a_stable_piece():
+    reed = ReedDebouncer(scans=3)
+    assert reed.update({"h5", "e4"}) == set()
+    assert reed.update({"e4"}) == set()
+    assert reed.update({"h5", "e4"}) == {"e4"}
+    assert reed.update({"h5", "e4"}) == {"e4"}
+    assert reed.update({"h5", "e4"}) == {"h5", "e4"}
+    assert reed.update({"e4"}) == {"h5", "e4"}
+    assert reed.update({"e4"}) == {"h5", "e4"}
+    assert reed.update({"e4"}) == {"e4"}
+
+
+def test_confirmation_uses_fresh_stable_scans(monkeypatch):
+    monkeypatch.setattr(web_dashboard, "REED_SCAN_INTERVAL_S", 0)
+    frames = iter([{"h5", "e4"}, {"e4"}, {"e4"}, {"e4"}])
+    monkeypatch.setattr(web_dashboard, "read_matrix", lambda: next(frames))
+    assert web_dashboard.read_stable_matrix() == {"e4"}
+
+    frames = iter([{"h5"}, set()] * 4)
+    with pytest.raises(web_dashboard.UnstableReedRead, match="H5"):
+        web_dashboard.read_stable_matrix()
 
 
 # ==============================================================================

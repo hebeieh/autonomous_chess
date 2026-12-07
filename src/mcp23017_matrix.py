@@ -38,6 +38,25 @@ CHESS_FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
 CHESS_RANKS = ['1', '2', '3', '4', '5', '6', '7', '8']
 
 
+class ReedDebouncer:
+    """Подтверждает каждое изменение занятости по нескольким последовательным опросам."""
+
+    def __init__(self, scans: int):
+        self.scans = max(1, scans)
+        self.active: Set[str] = set()
+        self.pending: Dict[str, int] = {}
+
+    def update(self, observed) -> Set[str]:
+        changes = self.active ^ set(observed)
+        pending = {square: self.pending.get(square, 0) + 1 for square in changes}
+        self.active ^= {square for square, count in pending.items() if count >= self.scans}
+        self.pending = {square: count for square, count in pending.items() if count < self.scans}
+        return self.active.copy()
+
+    def reset_pending(self):
+        self.pending.clear()
+
+
 class MCP23017ReedMatrix:
     """Драйвер опроса матрицы герконов 8х8 через MCP23017."""
 
