@@ -215,8 +215,10 @@ body {
 }
 
 .chessboard-container {
+    --board-label-width: clamp(15px, 4vw, 24px);
     display: flex;
     flex-direction: column;
+    width: min(100%, 528px);
     border: 2px solid #2d384c;
     border-radius: var(--radius-md);
     background-color: #121722;
@@ -232,12 +234,12 @@ body {
 }
 
 .corner-space {
-    width: 24px;
-    flex-shrink: 0;
+    flex: 0 0 var(--board-label-width);
 }
 
 .file-label {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     text-align: center;
     font-family: var(--font-mono);
     font-size: 0.82rem;
@@ -256,7 +258,7 @@ body {
 }
 
 .rank-label {
-    width: 24px;
+    flex: 0 0 var(--board-label-width);
     text-align: center;
     font-family: var(--font-mono);
     font-size: 0.82rem;
@@ -265,12 +267,15 @@ body {
 }
 
 .cells-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    flex: 1;
+    min-width: 0;
 }
 
 .cell {
-    width: 58px;
-    height: 58px;
+    aspect-ratio: 1;
+    min-width: 0;
     position: relative;
     display: flex;
     align-items: center;
@@ -278,13 +283,6 @@ body {
     transition: all 0.15s ease-out;
     cursor: pointer;
     border: 1px solid rgba(255, 255, 255, 0.03);
-}
-
-@media (max-width: 640px) {
-    .cell {
-        width: 38px;
-        height: 38px;
-    }
 }
 
 .cell.light {
@@ -742,4 +740,58 @@ kbd {
 
 @media (max-width: 720px) {
     .knight-test-layout { grid-template-columns: minmax(0, 520px); }
+}
+
+@media (max-width: 900px) {
+    body { padding: 12px; }
+    .app-container, .main-content { gap: 12px; }
+    .main-content { grid-template-columns: minmax(0, 1fr); }
+    .header { align-items: stretch; flex-direction: column; gap: 12px; padding: 14px; }
+    .logo-area { gap: 10px; }
+    .chess-icon { font-size: 30px; }
+    .header h1 { font-size: 1.25rem; }
+    .status-badges { flex-wrap: wrap; gap: 6px; }
+    .status-badges > a {
+        display: grid;
+        place-items: center;
+        flex: 1 1 130px;
+        min-height: 44px;
+        padding: 6px 8px;
+        border: 1px solid var(--btn-border);
+        border-radius: var(--radius-sm);
+        background: var(--btn-bg);
+        color: var(--text-primary);
+        font-size: .84rem;
+        font-weight: 600;
+        text-align: center;
+        text-decoration: none;
+    }
+    .status-badges > a:first-child {
+        background: var(--accent-emerald);
+        border-color: var(--accent-emerald);
+        color: var(--bg-main);
+    }
+    .badge { gap: 4px; padding: 4px 7px; font-size: .72rem; }
+    .status-dot { flex: 0 0 8px; }
+    .badge-label, .file-label, .rank-label { color: var(--text-secondary); }
+    .card { padding: 12px; }
+    .card-header { margin-bottom: 10px; }
+    .board-wrapper { margin: 8px 0 12px; }
+    .cell .coord-label { display: none; }
+    .cell .piece-indicator { width: min(56%, 22px); height: auto; aspect-ratio: 1; }
+    .telemetry-grid, .actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .telemetry-item { padding: 8px; overflow-wrap: anywhere; }
+    .item-title { color: var(--text-secondary); }
+    .item-val { margin-top: auto; }
+    .step-selector { display: block; }
+    .btn-group { margin-top: 6px; }
+    .dpad-grid { grid-template-columns: repeat(3, minmax(0, 72px)); width: min(100%, 232px); }
+    .btn-step, .btn-action, .btn-secondary { min-height: 44px; }
+    .btn-action { justify-content: center; gap: 6px; }
+    .knight-test-board { padding: 8px; }
+}
+
+@media (pointer: coarse) {
+    .shortcuts-card, .shortcut-tag, .btn-jog .kbd, .btn-jog-center .kbd { display: none; }
+    .knight-test-controls input { font-size: 1rem; }
 }
